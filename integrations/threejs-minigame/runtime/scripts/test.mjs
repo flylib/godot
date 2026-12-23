@@ -1,0 +1,11 @@
+import { build } from "esbuild";
+import { spawnSync } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve, join } from "node:path";
+import { fileURLToPath } from "node:url";
+const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
+await mkdir(join(root,"dist/.tests"),{recursive:true});
+const out=join(root,"dist/.tests/runtime.test.mjs");
+await build({entryPoints:[join(root,"test/runtime.test.ts")],outfile:out,bundle:true,platform:"node",format:"esm",target:"node18",legalComments:"none"});
+const result=spawnSync(process.execPath,["--test",out],{stdio:"inherit"});
+process.exitCode=result.status??1;

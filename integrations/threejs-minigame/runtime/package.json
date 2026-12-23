@@ -1,0 +1,19 @@
+{
+  "name": "@godot-lite/wechat-runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:primitive": "node scripts/build.mjs --mode primitive",
+    "build:texture": "node scripts/build.mjs --mode texture",
+    "test": "node scripts/test.mjs",
+    "smoke": "node scripts/browser-smoke.mjs"
+  },
+  "dependencies": {
+    "three": "0.188.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3"
+  }
+}

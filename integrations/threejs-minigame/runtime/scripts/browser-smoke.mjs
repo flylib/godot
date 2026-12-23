@@ -1,0 +1,129 @@
+/*
+ * Local Chromium/SWGL smoke for the exact generated game.js and assets.
+ * Only wx API shell is mocked. This is NOT the WeChat simulator/device result.
+ * Isolated Chrome profile; no login, no upload, no server, no network content.
+ */
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { resolve, join, dirname } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
+const name=process.argv[2]??"robot-lights";
+if(!/^[A-Za-z][A-Za-z0-9_-]*$/.test(name))throw new Error("invalid project name");
+const project=join(root,"dist",name), info=JSON.parse(await readFile(join(root,"dist",name+".build-info.json"),"utf8"));
+const chrome=process.env.CHROME_BIN??"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const temp=await mkdtemp(join(root,"dist",".chrome-smoke-"));
+const profile=join(temp,"profile"); await mkdir(profile);
+const data={};
+for(const f of info.files) if(f.path==="scene.json" || f.path==="manifest.json" || f.path.startsWith("assets/")) data[f.path]=(await readFile(join(project,f.path))).toString("base64");
+const bundle=(await readFile(join(project,"game.js"),"utf8")).replace(/<\/script/gi,"<\\/script");
+const shim = `
+// Chromium has these but WeChat Mini Game may not (AbortController confirmed missing in DevTools, lib 3.18.3).
+for(const name of ["AbortController","AbortSignal","TextDecoder"]) delete window[name];
+const mode = ${JSON.stringify(info.mode)}, PACKAGE = ${JSON.stringify(data)};
+const canvas = document.getElementById("surface"), handlers = new Map();
+canvas.requestAnimationFrame=fn=>setTimeout(()=>{fn(performance.now());if(captureNextFrame && capture){captureNextFrame=false;capture();}},16);
+canvas.cancelAnimationFrame=id=>clearTimeout(id);
+const nativeContext=canvas.getContext.bind(canvas);
+let readback=null, capture=null, captureNextFrame=false;
+canvas.getContext=(...args)=>{
+  const gl=nativeContext(...args);
+  if(gl && !gl.__liteInstrumented) {
+    const getError=gl.getError.bind(gl);
+    capture=()=>{
+      const w=canvas.width,h=canvas.height;
+      if(w<2||h<2)return;
+      const pixels=new Uint8Array(w*h*4);
+      gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+      const corner=pixels.slice(0,4);
+      let count=0,minX=w,minY=h,maxX=-1,maxY=-1,checksum=2166136261;
+      for(let p=0;p<pixels.length;p+=4){
+        for(let j=0;j<4;j++)checksum=Math.imul(checksum^pixels[p+j],16777619)>>>0;
+        if(Math.abs(pixels[p]-corner[0])+Math.abs(pixels[p+1]-corner[1])+Math.abs(pixels[p+2]-corner[2])>12){
+          count++;const x=(p/4)%w,y=h-1-Math.floor(p/4/w);
+          minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
+        }
+      }
+      readback={count,bounds:[minX,minY,maxX,maxY],checksum,corner:[...corner]};
+    };
+    gl.getError=()=>{
+      const error=getError();
+      // Called explicitly by M0 immediately after first render of each scene.
+      if(error===gl.NO_ERROR)capture();
+      return error;
+    };
+    gl.__liteInstrumented=true;
+  }
+  return gl;
+};
+function bytes(path){
+  if(!Object.hasOwn(PACKAGE,path))throw Error("not packaged: "+path);
+  return Uint8Array.from(atob(PACKAGE[path]),c=>c.charCodeAt(0)).buffer;
+}
+window.wx={
+ createCanvas:()=>canvas, getWindowInfo:()=>({windowWidth:320,windowHeight:480,pixelRatio:1}),
+ getFileSystemManager:()=>({readFile({filePath,success,fail}){queueMicrotask(()=>{try{success({data:bytes(filePath)})}catch(e){fail({errMsg:e.message})}})}}),
+ createImage(){
+   const i=new Image(), setter=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src").set;
+   Object.defineProperty(i,"src",{set(path){setter.call(i,"data:image/png;base64,"+PACKAGE[path])}});
+   return i;
+ },
+ showModal(o){console.error("modal",o.content);}
+};
+for(const name of ["Show","Hide","WindowResize","TouchStart","TouchMove","TouchEnd","TouchCancel"]){
+ window.wx["on"+name]=f=>{if(!handlers.has(name))handlers.set(name,new Set());handlers.get(name).add(f)};
+ window.wx["off"+name]=f=>handlers.get(name)?.delete(f);
+}
+function emit(name,event){for(const f of handlers.get(name)??[])f(event);}
+const nap=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+window.onerror=(m)=>document.getElementById("result").textContent=JSON.stringify({pass:false,error:String(m)});
+window.addEventListener("unhandledrejection",e=>document.getElementById("result").textContent=JSON.stringify({pass:false,error:String(e.reason)}));
+`;
+const validate = `
+(async()=>{
+ const s=window.__THREE_LITE_M0__;
+ if(!s)throw Error("runtime state missing");
+ const expected=mode==="robot"?"robot_ready":mode==="texture"?"texture_ready":"primitive_ready";
+ for(let i=0;i<50 && s.status!==expected && s.status!=="error";i++)await nap(20);
+ if(s.status!==expected)throw Error("status="+s.status+" "+s.error);
+ if(!s.drawCalls || !readback || readback.count<20) throw Error("no visible model pixel: "+JSON.stringify(readback));
+ const pixels=readback;
+ if(mode==="texture" && (!s.textureSize || s.textureSize[0]!==2 || s.textureSize[1]!==2))throw Error("PNG size mismatch");
+ if(mode==="robot"){
+   const [x0,y0,x1,y1]=pixels.bounds;
+   const points=[];
+   for(const u of [0.5,0.3,0.7,0.1,0.9])for(const v of [0.5,0.3,0.7,0.1,0.9])points.push([x0+(x1-x0)*u,y0+(y1-y0)*v]);
+   for(const [x,y] of points){
+     const p={identifier:1,clientX:x,clientY:y};
+     emit("TouchStart",{touches:[p]});emit("TouchEnd",{touches:[],changedTouches:[p]});
+     if(s.taps)break;
+   }
+   if(s.taps!==1 || s.clip!=="nod")throw Error("touch target not playing Nod");
+   await nap(200);captureNextFrame=true;await nap(80);
+   if(readback.checksum===pixels.checksum)throw Error("Nod did not change rendered pixels");
+   s.nodFrameChecksum=readback.checksum;
+ }
+ await nap(150);
+ const beforeHide=s.frames;emit("Hide",{});await nap(100);
+ if(s.frames!==beforeHide)throw Error("hide failed to pause frame loop");
+ emit("Show",{});await nap(150);
+ if(s.frames<=beforeHide)throw Error("show failed to resume frame loop");
+ const snapshot={...s,readback:pixels};delete snapshot.dispose;
+ s.dispose();await nap(100);
+ const count=[...handlers.values()].reduce((n,set)=>n+set.size,0);
+ if(count || !s.disposed)throw Error("listener disposal failed: "+count);
+ document.getElementById("result").textContent=JSON.stringify({pass:true,kind:"Chromium WebGL2 with mocked wx APIs",snapshot,listenerCount:count});
+})().catch(err=>document.getElementById("result").textContent=JSON.stringify({pass:false,error:String(err),runtimeError:window.__THREE_LITE_M0__?.error}));
+`;
+const html='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; img-src data:; style-src \'unsafe-inline\'"><canvas id="surface"></canvas><pre id="result">pending</pre><script>'+shim+'</script><script>'+bundle+'</script><script>'+validate+'</script>';
+const page=join(temp,"smoke.html");await writeFile(page,html);
+const run=spawnSync(chrome,["--headless=new","--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-component-update","--disable-sync","--disable-extensions","--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader","--user-data-dir="+profile,"--window-size=320,480","--virtual-time-budget=4000","--dump-dom",pathToFileURL(page).href],{encoding:"utf8",timeout:40000,maxBuffer:16*1024*1024});
+let result;
+try {
+ const match=run.stdout?.match(/<pre id="result">([^<]+)<\/pre>/);
+ if(!match)throw Error("Chrome did not return smoke result; status="+run.status+" "+(run.error?.message??""));
+ result=JSON.parse(match[1].replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">"));
+}catch(err){result={pass:false,error:String(err),chromeStderr:run.stderr?.slice(-2000)};}
+await writeFile(join(root,"dist",name+".browser-smoke.json"),JSON.stringify(result,null,2)+"\n");
+console.log(JSON.stringify(result,null,2));
+process.exitCode=result.pass?0:1;

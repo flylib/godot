@@ -1,0 +1,84 @@
+import { localPath } from "./contract";
+/** Own just the first, on-screen WX canvas. Do not create another visible canvas. */
+export function createWechatHost(wx: any, scope: any) {
+  if (!wx?.createCanvas || !wx?.getFileSystemManager) throw new Error("native WeChat Mini Game APIs unavailable");
+  const native = wx.createCanvas();
+  if (!native) throw new Error("wx.createCanvas failed");
+  // Three.js needs the event method shape even when wx native Canvas lacks it.
+  // Do not fake context restoration. Use the native context events when offered;
+  // the frame loop also checks isContextLost and fails closed otherwise.
+  const canvas = {
+    get width() { return native.width; },
+    set width(v) { native.width = v; },
+    get height() { return native.height; },
+    set height(v) { native.height = v; },
+    style: {},
+    getContext: (...args: any[]) => native.getContext(...args),
+    addEventListener: (...args: any[]) => native.addEventListener?.(...args),
+    removeEventListener: (...args: any[]) => native.removeEventListener?.(...args),
+  };
+  const gl = native.getContext?.("webgl2", { alpha: false, antialias: true, depth: true, stencil: false, preserveDrawingBuffer: false });
+  if (!gl || typeof gl.texImage3D !== "function" || typeof gl.createVertexArray !== "function" || typeof gl.drawBuffers !== "function") {
+    throw new Error("WebGL2 not supported by this device/WeChat runtime (r188 requires WebGL2)");
+  }
+  const fs = wx.getFileSystemManager();
+  const request = native.requestAnimationFrame?.bind(native) ?? scope.requestAnimationFrame?.bind(scope);
+  const cancel = native.cancelAnimationFrame?.bind(native) ?? scope.cancelAnimationFrame?.bind(scope);
+  if (!request || !cancel) throw new Error("WeChat request/cancelAnimationFrame unavailable");
+  const readBytes = (path: string): Promise<ArrayBuffer> => {
+    const filePath = localPath(path);
+    return new Promise((resolve, reject) => {
+      fs.readFile({
+        filePath,
+        success: ({ data }: any) => data instanceof ArrayBuffer ? resolve(data) : reject(new Error("non-binary response: " + filePath)),
+        fail: (err: any) => reject(new Error("Cannot read " + filePath + ": " + (err?.errMsg ?? "unknown error"))),
+      });
+    });
+  };
+  const readImage = (path: string): Promise<any> => {
+    const filePath = localPath(path);
+    if (!/^assets\/[A-Za-z0-9_./-]+\.(png|jpe?g)$/i.test(filePath)) return Promise.reject(new Error("unsupported local image path"));
+    if (!wx.createImage) return Promise.reject(new Error("wx.createImage unavailable"));
+    return new Promise((resolve, reject) => {
+      const image = wx.createImage();
+      const cleanup = () => { image.onload = null; image.onerror = null; clearTimeout(timer); };
+      const timer = setTimeout(() => { cleanup(); reject(new Error("image load timed out: " + filePath)); }, 10000);
+      image.onload = () => { cleanup(); image.width > 0 && image.height > 0 ? resolve(image) : reject(new Error("image has no dimensions: " + filePath)); };
+      image.onerror = () => { cleanup(); reject(new Error("image load failed: " + filePath)); };
+      image.src = filePath;
+    });
+  };
+  const size = () => {
+    const info = wx.getWindowInfo?.() ?? wx.getSystemInfoSync?.();
+    if (!info || !(info.windowWidth > 0 && info.windowHeight > 0)) throw new Error("invalid wx window size");
+    return { width: info.windowWidth, height: info.windowHeight, dpr: Math.max(1, Math.min(2, info.pixelRatio || 1)) };
+  };
+  return { native, canvas, gl, request, cancel, readBytes, readImage, size };
+}
+export function ndc(x: number, y: number, width: number, height: number): [number, number] {
+  return [2 * x / width - 1, 1 - 2 * y / height];
+}
+/** One finger, <=12 CSS px and <=500ms. Do not invent a click on cancelled or multi-touch gestures. */
+export function createTapRecognizer(onTap: (x: number, y: number) => void, now = Date.now) {
+  let active: { id: number; x: number; y: number; at: number } | null = null;
+  const pos = (p: any) => ({ x: Number(p?.clientX ?? p?.pageX), y: Number(p?.clientY ?? p?.pageY) });
+  const start = (e: any) => {
+    if (e.touches?.length !== 1) { active = null; return; }
+    const p = e.touches[0], { x, y } = pos(p);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) { active = null; return; }
+    active = { id: p.identifier ?? 0, x, y, at: now() };
+  };
+  const move = (e: any) => {
+    if (!active || e.touches?.length !== 1) { active = null; return; }
+    const p = e.touches[0], q = pos(p);
+    if ((p.identifier ?? 0) !== active.id || !Number.isFinite(q.x) || !Number.isFinite(q.y) || Math.hypot(q.x - active.x, q.y - active.y) > 12) active = null;
+  };
+  const end = (e: any) => {
+    const last = active; active = null;
+    if (!last || (e.touches?.length ?? 0) !== 0 || now() - last.at > 500 || e.changedTouches?.length !== 1) return;
+    const p = e.changedTouches[0], q = pos(p);
+    if ((p.identifier ?? 0) !== last.id || !Number.isFinite(q.x) || !Number.isFinite(q.y) || Math.hypot(q.x - last.x, q.y - last.y) > 12) return;
+    onTap(q.x, q.y);
+  };
+  return { start, move, end, cancel: () => { active = null; } };
+}

@@ -683,6 +683,7 @@ void EditorSettings::_load_defaults(Ref<ConfigFile> p_extra_config) {
 
 	// Directories
 	EDITOR_SETTING(Variant::STRING, PROPERTY_HINT_GLOBAL_DIR, "filesystem/directories/autoscan_project_path", "", "")
+	_initial_set("_default_project_path", "");
 
 	// On save
 	_initial_set("filesystem/on_save/compress_binary_resources", true);

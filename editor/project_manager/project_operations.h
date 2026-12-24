@@ -52,6 +52,7 @@ public:
 	static bool is_destination_inside_origin(const String &p_destination_path, const String &p_origin_path);
 
 	static Error create_project(const String &p_path, const HashMap<String, Variant> &p_settings, EditorVCSInterface::VCSMetadata p_vcs_metadata = EditorVCSInterface::VCSMetadata::NONE);
+	static Error create_threejs_project(const String &p_path, const HashMap<String, Variant> &p_settings, EditorVCSInterface::VCSMetadata p_vcs_metadata, String &r_err_str);
 	static Error duplicate_project(const String &p_origin_path, const String &p_destination_path);
 	static Error install_zip_project(const String &p_origin_path, const String &p_destination_path, const String &p_root_path, Vector<String> &r_failed_files);
 

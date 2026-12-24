@@ -3,4 +3,13 @@ from misc.utility.scons_hints import *
 
 Import("env")
 
+import threejs_template_builder
+
+threejs_template_files = threejs_template_builder.get_files(Dir("#").abspath)
+env.CommandNoCache(
+    "threejs_template.gen.h",
+    [env.Value([name for name, _ in threejs_template_files])] + [File(str(path)) for _, path in threejs_template_files],
+    env.Run(threejs_template_builder.make_threejs_template_header),
+)
+
 env.add_source_files(env.editor_sources, "*.cpp")

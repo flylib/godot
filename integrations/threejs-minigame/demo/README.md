@@ -1,6 +1,14 @@
 # Godot → Three.js / WeChat Lite（M1a）
 
-此 demo 验证 Godot EditorExportPlatform 插件可独立于完整 Web/WASM/PCK 模式直接输出可导入微信开发者工具的小游戏工程。导出时不需要 Node。不修改引擎内核、现有 Web exporter 或模板。
+此 demo 验证 Godot EditorExportPlatform 插件可独立于完整 Web/WASM/PCK 模式直接输出可导入微信开发者工具的小游戏工程。导出时不需要 Node。不修改引擎的运行时、渲染、现有 Web exporter 或模板；编辑器只加了下面的新建项目选项。
+
+## 新建项目
+
+用本分支编译的编辑器，在「新建项目」窗口选 **Three.js**。新项目已启用导出插件，带导出预设 WeChat Mini Game 和可点击的示例场景 `main.tscn`，打开后可直接导出。导出目录要选在项目文件夹之外。
+
+- Three.js 不是 Godot 的渲染器：编辑器里用兼容渲染器预览，导出后由 Three.js 运行。
+- 项目文件在编译时打包进编辑器，来自 `demo/addons/wechat_lite`、`demo/scenes/robot.tscn` 和 `project_template/`。改了这些文件后，要重新编译编辑器，新项目才会用上；已有项目不会自动更新。
+- 目标文件夹里已有同名文件时会拒绝创建，不覆盖。
 
 ## 使用
 

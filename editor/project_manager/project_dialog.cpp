@@ -372,6 +372,15 @@ void ProjectDialog::_renderer_selected() {
 				String::utf8("\n•  ") + TTR("Intended for low-end/older devices.") +
 				String::utf8("\n•  ") + TTR("Uses OpenGL 3 backend (OpenGL 3.3/ES 3.0/WebGL2).") +
 				String::utf8("\n•  ") + TTR("Fastest rendering of simple scenes."));
+	} else if (renderer_type == "threejs") {
+		renderer_info->set_text(
+				String::utf8("•  ") + TTR("For mini games and lightweight 3D games.") +
+				String::utf8("\n•  ") + TTR("Runs on Three.js without the Godot engine.") +
+				String::utf8("\n•  ") + TTR("Exports WeChat mini game projects.") +
+				String::utf8("\n•  ") + TTR("Models, skeletal animation, lights, tap to animate.") +
+				String::utf8("\n•  ") + TTR("No textures, shadows, 2D, UI, sound or scripts yet.") +
+				String::utf8("\n•  ") + TTR("Previewed with the Compatibility renderer.") +
+				String::utf8("\n•  ") + TTR("Experimental, not yet tested on real devices."));
 	} else {
 		WARN_PRINT(vformat("Unknown renderer type: %s. Please report this as a bug on GitHub.", renderer_type));
 	}
@@ -434,6 +443,11 @@ void ProjectDialog::ok_pressed() {
 		HashMap<String, Variant> chosen_settings;
 
 		String renderer_type = renderer_button_group->get_pressed_button()->get_meta(SNAME("rendering_method"));
+		const bool is_threejs = renderer_type == "threejs";
+		if (is_threejs) {
+			// Other editors share this setting and only know the real renderers.
+			renderer_type = "gl_compatibility";
+		}
 		chosen_settings["rendering/renderer/rendering_method"] = renderer_type;
 
 		EditorSettings::get_singleton()->set("project_manager/default_renderer", renderer_type);
@@ -441,7 +455,18 @@ void ProjectDialog::ok_pressed() {
 
 		chosen_settings["application/config/name"] = project_name->get_text().strip_edges();
 
-		ProjectOperations::create_project(project_destination_path, chosen_settings, (EditorVCSInterface::VCSMetadata)vcs_metadata_selection->get_selected());
+		const EditorVCSInterface::VCSMetadata vcs_metadata = (EditorVCSInterface::VCSMetadata)vcs_metadata_selection->get_selected();
+		if (is_threejs) {
+			String err_msg;
+			err = ProjectOperations::create_threejs_project(project_destination_path, chosen_settings, vcs_metadata, err_msg);
+			if (err != OK) {
+				dialog_error->set_text(err_msg);
+				dialog_error->popup_centered();
+				return;
+			}
+		} else {
+			ProjectOperations::create_project(project_destination_path, chosen_settings, vcs_metadata);
+		}
 	} else {
 		HashMap<String, Variant> changed_settings;
 
@@ -874,16 +899,26 @@ ProjectDialog::ProjectDialog() {
 	rs_button->set_meta(SNAME("rendering_method"), "gl_compatibility");
 	rs_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectDialog::_renderer_selected));
 	rvb->add_child(rs_button);
-	LinkButton *ri_link = memnew(LinkButton);
-	ri_link->set_text(TTRC("More information"));
-	ri_link->set_uri(GODOT_VERSION_DOCS_URL "/tutorials/rendering/renderers.html");
-	ri_link->set_h_size_flags(Control::SIZE_SHRINK_CENTER);
-	rvb->add_child(ri_link);
 #if defined(GLES3_ENABLED)
 	if (default_renderer_type == "gl_compatibility") {
 		rs_button->set_pressed(true);
 	}
 #endif
+	rs_button = memnew(CheckBox);
+	rs_button->set_button_group(renderer_button_group);
+	rs_button->set_text("Three.js");
+	rs_button->set_accessibility_name(TTRC("Renderer:"));
+#if !defined(GLES3_ENABLED)
+	rs_button->set_disabled(true);
+#endif
+	rs_button->set_meta(SNAME("rendering_method"), "threejs");
+	rs_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectDialog::_renderer_selected));
+	rvb->add_child(rs_button);
+	LinkButton *ri_link = memnew(LinkButton);
+	ri_link->set_text(TTRC("More information"));
+	ri_link->set_uri(GODOT_VERSION_DOCS_URL "/tutorials/rendering/renderers.html");
+	ri_link->set_h_size_flags(Control::SIZE_SHRINK_CENTER);
+	rvb->add_child(ri_link);
 	rshc->add_child(memnew(VSeparator));
 
 	// Right hand side, used for text explaining each choice.

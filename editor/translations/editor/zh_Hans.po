@@ -8745,6 +8745,36 @@ msgstr "使用 OpenGL 3 后端（OpenGL 3.3/ES 3.0/WebGL2）。"
 msgid "Fastest rendering of simple scenes."
 msgstr "简单场景的渲染速度最快。"
 
+msgid "For mini games and lightweight 3D games."
+msgstr "适合小游戏和轻量化 3D 游戏。"
+
+msgid "Runs on Three.js without the Godot engine."
+msgstr "由 Three.js 运行，不带 Godot 引擎。"
+
+msgid "Exports WeChat mini game projects."
+msgstr "可导出微信小游戏工程。"
+
+msgid "Models, skeletal animation, lights, tap to animate."
+msgstr "支持模型、骨骼动画、灯光和点击播放动画。"
+
+msgid "No textures, shadows, 2D, UI, sound or scripts yet."
+msgstr "暂不支持贴图、阴影、2D、UI、声音和脚本。"
+
+msgid "Previewed with the Compatibility renderer."
+msgstr "编辑器中使用兼容渲染器预览。"
+
+msgid "Experimental, not yet tested on real devices."
+msgstr "实验性功能，尚未在真机上验证。"
+
+msgid "Couldn't create a Three.js project because this file already exists: %s"
+msgstr "无法创建 Three.js 项目，因为此文件已存在：%s"
+
+msgid "Couldn't create project (error %d)."
+msgstr "无法创建项目（错误 %d）。"
+
+msgid "Couldn't write file: %s"
+msgstr "无法写入文件：%s"
+
 msgid "Warning: This folder is not empty"
 msgstr "警告：该文件夹非空"
 

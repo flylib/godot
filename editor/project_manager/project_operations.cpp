@@ -31,6 +31,7 @@
 #include "project_operations.h"
 
 #include "core/error/error_macros.h"
+#include "core/io/compression.h"
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -38,8 +39,10 @@
 #include "core/os/os.h"
 #include "core/string/ustring.h"
 #include "editor/editor_node.h"
+#include "editor/project_manager/threejs_template.gen.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_icons.h"
+#include "servers/display/display_server_enums.h"
 
 static bool is_zip_file(const Ref<DirAccess> &p_d, const String &p_path) {
 	return p_path.has_extension("zip") && p_d->file_exists(p_path);
@@ -293,6 +296,51 @@ Error ProjectOperations::create_project(const String &p_path, const HashMap<Stri
 		FileAccess::set_hidden_attribute(editor_config_path, true);
 	}
 	return OK;
+}
+
+Error ProjectOperations::create_threejs_project(const String &p_path, const HashMap<String, Variant> &p_settings, EditorVCSInterface::VCSMetadata p_vcs_metadata, String &r_err_str) {
+	// The folder may contain other files, so never replace any of them.
+	for (const ThreeJSTemplateFile &file : _threejs_template_files) {
+		if (FileAccess::exists(p_path.path_join(file.path))) {
+			r_err_str = vformat(TTR("Couldn't create a Three.js project because this file already exists: %s"), file.path);
+			return ERR_ALREADY_EXISTS;
+		}
+	}
+
+	Vector<uint8_t> data;
+	data.resize_uninitialized(_threejs_template_uncompressed_size);
+	const int64_t size = Compression::decompress(data.ptrw(), data.size(), _threejs_template_compressed, _threejs_template_compressed_size, Compression::MODE_ZSTD);
+	ERR_FAIL_COND_V_MSG(size != _threejs_template_uncompressed_size, ERR_FILE_CORRUPT, "The built-in Three.js project template is corrupt.");
+
+	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+	const uint8_t *source = data.ptr();
+	for (const ThreeJSTemplateFile &file : _threejs_template_files) {
+		const String path = p_path.path_join(file.path);
+		Ref<FileAccess> f;
+		if (da->make_dir_recursive(path.get_base_dir()) == OK) {
+			f = FileAccess::open(path, FileAccess::WRITE);
+		}
+		if (f.is_null() || !f->store_buffer(source, file.size)) {
+			r_err_str = vformat(TTR("Couldn't write file: %s"), path);
+			return ERR_FILE_CANT_WRITE;
+		}
+		source += file.size;
+	}
+
+	HashMap<String, Variant> settings(p_settings);
+	// Three.js only runs the exported game. The editor previews it with the most similar renderer.
+	settings["rendering/renderer/rendering_method"] = "gl_compatibility";
+	settings["application/run/main_scene"] = "res://main.tscn";
+	settings["display/window/size/viewport_width"] = 540;
+	settings["display/window/size/viewport_height"] = 960;
+	settings["display/window/handheld/orientation"] = (int)DisplayServerEnums::SCREEN_PORTRAIT;
+	settings["editor_plugins/enabled"] = PackedStringArray({ "res://addons/wechat_lite/plugin.cfg" });
+
+	const Error err = create_project(p_path, settings, p_vcs_metadata);
+	if (err != OK) {
+		r_err_str = vformat(TTR("Couldn't create project (error %d)."), err);
+	}
+	return err;
 }
 
 Error ProjectOperations::duplicate_project(const String &p_origin_path, const String &p_destination_path) {

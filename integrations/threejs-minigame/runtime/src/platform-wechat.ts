@@ -89,15 +89,18 @@ export function createPointerTracker(send: (kind: "press" | "drag" | "release", 
     cancel() { release(null); },
   };
 }
-/** One finger, <=12 CSS px and <=500ms. Do not invent a click on cancelled or multi-touch gestures. */
-export function createTapRecognizer(onTap: (x: number, y: number) => void, now = Date.now) {
-  let active: { id: number; x: number; y: number; at: number } | null = null;
+/**
+ * One finger, <=12 CSS px and <=500ms. Do not invent a click on cancelled or multi-touch gestures.
+ * `onStart` finds what is under the finger when it goes down: a moving target may be gone when it is lifted.
+ */
+export function createTapRecognizer<T>(onStart: (x: number, y: number) => T, onTap: (target: T) => void, now = Date.now) {
+  let active: { id: number; x: number; y: number; at: number; target: T } | null = null;
   const pos = (p: any) => ({ x: Number(p?.clientX ?? p?.pageX), y: Number(p?.clientY ?? p?.pageY) });
   const start = (e: any) => {
     if (e.touches?.length !== 1) { active = null; return; }
     const p = e.touches[0], { x, y } = pos(p);
     if (!Number.isFinite(x) || !Number.isFinite(y)) { active = null; return; }
-    active = { id: p.identifier ?? 0, x, y, at: now() };
+    active = { id: p.identifier ?? 0, x, y, at: now(), target: onStart(x, y) };
   };
   const move = (e: any) => {
     if (!active || e.touches?.length !== 1) { active = null; return; }
@@ -109,7 +112,7 @@ export function createTapRecognizer(onTap: (x: number, y: number) => void, now =
     if (!last || (e.touches?.length ?? 0) !== 0 || now() - last.at > 500 || e.changedTouches?.length !== 1) return;
     const p = e.changedTouches[0], q = pos(p);
     if ((p.identifier ?? 0) !== last.id || !Number.isFinite(q.x) || !Number.isFinite(q.y) || Math.hypot(q.x - last.x, q.y - last.y) > 12) return;
-    onTap(q.x, q.y);
+    onTap(last.target);
   };
   return { start, move, end, cancel: () => { active = null; } };
 }

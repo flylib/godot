@@ -54,6 +54,18 @@ test("transforms work like in Godot: radians, Y-X-Z order", async () => {
   robot.object3D.quaternion.toArray().forEach((v: number, i: number) => near(v, godot[i]));
   end();
 });
+test("a moving target is tapped if it was there when the finger went down", async () => {
+  const { app, game, end } = await start();
+  const robot = game.get("Robot"); let taps = 0; robot.onTap(() => { taps++; });
+  const target = app.pick(0, 0);
+  robot.position.x = 5;
+  app.tap(0, 0); assert.equal(taps, 0);
+  app.tapObject(target); assert.equal(taps, 1);
+  robot.visible = false; app.tapObject(target); assert.equal(taps, 1, "hidden since then");
+  robot.visible = true; robot.remove(); app.tapObject(target); assert.equal(taps, 1, "removed since then");
+  assert.equal(app.pick(0, 0), null); assert.equal(app.tapObject(null), null);
+  end();
+});
 test("taps reach the nearest visible object and its parents; stop() removes them", async () => {
   const { app, game, end } = await start();
   const calls: string[] = [];

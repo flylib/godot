@@ -61,9 +61,9 @@ test("Godot single-root marker is permitted only as optional, valid single-root 
   delete json.extensionsRequired;json.scenes=[{nodes:[0,1]}];assert.throws(()=>inspectGLB(patch(json)),/single_root marker/);
 });
 test("touch recognizer maps NDC and rejects drag, cancellation, multitouch",()=>{
-  const calls:any[]=[]; let now=0; const t=createTapRecognizer((x,y)=>calls.push([x,y]),()=>now);
+  const calls:any[]=[]; let now=0; const t=createTapRecognizer((x,y)=>[x,y],at=>calls.push(at),()=>now);
   const p={identifier:1,clientX:150,clientY:200};
-  t.start({touches:[p]});now=50;t.end({touches:[],changedTouches:[p]});
+  t.start({touches:[p]});now=50;t.end({touches:[],changedTouches:[{...p,clientX:155}]}); // Where it went down counts.
   assert.deepEqual(calls,[[150,200]]);assert.deepEqual(ndc(150,200,300,400),[0,0]);
   t.start({touches:[p]});t.move({touches:[{...p,clientX:200}]});t.end({touches:[],changedTouches:[p]});
   t.start({touches:[p,{identifier:2}]});t.end({touches:[],changedTouches:[p]});

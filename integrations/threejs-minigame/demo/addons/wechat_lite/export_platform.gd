@@ -182,6 +182,8 @@ func _export_project(preset: EditorExportPreset, _debug: bool, path: String, _fl
 	for bytes: PackedByteArray in files.values():
 		total_bytes += bytes.size()
 	var warnings := reader.warnings + model.warnings + code.warnings
+	if code.files.is_empty():
+		warnings.append_array(reader.hidden_warnings)
 	var max_size: Variant = preset.get(MAX_SIZE_OPTION)
 	var max_mib: float = MAIN_PACKAGE_MIB if max_size == null else max_size
 	var size_mib := total_bytes / 1048576.0

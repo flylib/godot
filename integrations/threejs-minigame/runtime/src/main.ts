@@ -32,7 +32,7 @@ function start() {
   let winWidth = 1, winHeight = 1;
   let cube: Mesh | undefined;
   let pendingReady: (() => void) | null = null;
-  let tapper: ReturnType<typeof createTapRecognizer> | undefined;
+  let tapper: ReturnType<typeof createTapRecognizer<{ scene: LiteScene; object: any } | null>> | undefined;
   let pointer: ReturnType<typeof createPointerTracker> | undefined;
   const handlers: { off: string; fn: (...args: any[]) => void }[] = [];
   const bind = (on: string, off: string, fn: (...args: any[]) => void, required = false) => {
@@ -165,10 +165,12 @@ function start() {
       };
       pointer = createPointerTracker((kind, x, y, dx, dy) => session?.pointer(kind, x, y, dx, dy));
       tapper = createTapRecognizer((x, y) => {
-        if (!loaded || !active || stopped || x < 0 || x > winWidth || y < 0 || y > winHeight) return;
-        const [nx, ny] = ndc(x, y, winWidth, winHeight);
+        if (!loaded || !active || stopped || x < 0 || x > winWidth || y < 0 || y > winHeight) return null;
+        return { scene: loaded, object: loaded.pick(...ndc(x, y, winWidth, winHeight)) };
+      }, target => {
+        if (!target || target.scene !== loaded || !active || stopped) return; // The scene was restarted in between.
         try {
-          const clip = loaded.tap(nx, ny);
+          const clip = loaded.tapObject(target.object);
           if (clip) { state.taps++; state.clip = clip; info("tap_play", clip); }
         } catch (err) { fail(err); }
       });

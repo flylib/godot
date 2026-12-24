@@ -1,0 +1,416 @@
+[gd_scene load_steps=36 format=3]
+
+[sub_resource type="StandardMaterial3D" id="body"]
+albedo_color = Color(0.2, 0.7, 0.65, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="head"]
+albedo_color = Color(0.95, 0.96, 0.96, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="eye"]
+albedo_color = Color(0.03, 0.04, 0.05, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="grass"]
+albedo_color = Color(0.45, 0.72, 0.36, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="path"]
+albedo_color = Color(0.86, 0.8, 0.62, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="tree"]
+albedo_color = Color(0.2, 0.5, 0.3, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="trunk"]
+albedo_color = Color(0.45, 0.3, 0.2, 1)
+roughness = 0.8
+
+[sub_resource type="StandardMaterial3D" id="shadow"]
+transparency = 1
+shading_mode = 0
+albedo_color = Color(0, 0, 0, 0.25)
+
+[sub_resource type="StandardMaterial3D" id="dark"]
+shading_mode = 0
+albedo_color = Color(0.13, 0.2, 0.28, 1)
+
+[sub_resource type="StandardMaterial3D" id="time"]
+shading_mode = 0
+albedo_color = Color(1, 0.76, 0.2, 1)
+
+[sub_resource type="StandardMaterial3D" id="full"]
+shading_mode = 0
+albedo_color = Color(1, 0.76, 0.2, 1)
+
+[sub_resource type="StandardMaterial3D" id="button"]
+shading_mode = 0
+albedo_color = Color(0.95, 0.42, 0.25, 1)
+
+[sub_resource type="StandardMaterial3D" id="white"]
+shading_mode = 0
+albedo_color = Color(1, 1, 1, 1)
+
+[sub_resource type="BoxMesh" id="body_mesh"]
+material = SubResource("body")
+size = Vector3(0.8, 0.9, 0.56)
+
+[sub_resource type="BoxMesh" id="head_mesh"]
+material = SubResource("head")
+size = Vector3(0.94, 0.68, 0.72)
+
+[sub_resource type="BoxMesh" id="eye_mesh"]
+material = SubResource("eye")
+size = Vector3(0.1, 0.16, 0.06)
+
+[sub_resource type="CylinderMesh" id="shadow_mesh"]
+material = SubResource("shadow")
+top_radius = 0.62
+bottom_radius = 0.62
+height = 0.01
+radial_segments = 32
+rings = 1
+
+[sub_resource type="BoxMesh" id="grass_mesh"]
+material = SubResource("grass")
+size = Vector3(30, 0.2, 30)
+
+[sub_resource type="BoxMesh" id="path_mesh"]
+material = SubResource("path")
+size = Vector3(3.4, 0.04, 5.4)
+
+[sub_resource type="CylinderMesh" id="tree_mesh"]
+material = SubResource("tree")
+top_radius = 0.0
+bottom_radius = 0.7
+height = 1.7
+radial_segments = 8
+rings = 1
+
+[sub_resource type="CylinderMesh" id="trunk_mesh"]
+material = SubResource("trunk")
+top_radius = 0.14
+bottom_radius = 0.14
+height = 0.6
+radial_segments = 8
+rings = 1
+
+[sub_resource type="BoxMesh" id="bar_mesh"]
+material = SubResource("dark")
+size = Vector3(1.56, 0.12, 0.01)
+
+[sub_resource type="BoxMesh" id="left_mesh"]
+material = SubResource("time")
+size = Vector3(1.5, 0.06, 0.01)
+
+[sub_resource type="BoxMesh" id="empty_mesh"]
+material = SubResource("dark")
+size = Vector3(0.12, 0.12, 0.01)
+
+[sub_resource type="BoxMesh" id="full_mesh"]
+material = SubResource("full")
+size = Vector3(0.12, 0.12, 0.03)
+
+[sub_resource type="CylinderMesh" id="button_mesh"]
+material = SubResource("button")
+top_radius = 0.3
+bottom_radius = 0.3
+height = 0.04
+radial_segments = 48
+rings = 1
+
+[sub_resource type="PrismMesh" id="icon_mesh"]
+material = SubResource("white")
+size = Vector3(0.28, 0.24, 0.02)
+
+[sub_resource type="Animation" id="Walk"]
+resource_name = "Walk"
+length = 0.5
+loop_mode = 1
+tracks/0/type = "position_3d"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Robot/Model")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 0.125, 1, 0, 0.12, 0, 0.25, 1, 0, 0, 0, 0.375, 1, 0, 0.12, 0, 0.5, 1, 0, 0, 0)
+tracks/1/type = "rotation_3d"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Robot/Model")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = PackedFloat32Array(0, 1, 0, 0, 0.0, 1.0, 0.125, 1, 0, 0, 0.061049, 0.998135, 0.25, 1, 0, 0, 0.0, 1.0, 0.375, 1, 0, 0, -0.061049, 0.998135, 0.5, 1, 0, 0, 0.0, 1.0)
+tracks/2/type = "scale_3d"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("Robot/Model")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = PackedFloat32Array(0, 1, 1, 1, 1)
+
+[sub_resource type="Animation" id="Hit"]
+resource_name = "Hit"
+length = 0.4
+tracks/0/type = "position_3d"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Robot/Model")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 0.2, 1, 0, 0.5, 0, 0.4, 1, 0, 0, 0)
+tracks/1/type = "rotation_3d"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Robot/Model")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = PackedFloat32Array(0, 1, 0, 0, 0.0, 1.0)
+tracks/2/type = "scale_3d"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("Robot/Model")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = PackedFloat32Array(0, 1, 1.3, 0.6, 1.3, 0.2, 1, 0.9, 1.15, 0.9, 0.4, 1, 1, 1, 1)
+
+[sub_resource type="Animation" id="Win"]
+resource_name = "Win"
+length = 1.2
+loop_mode = 1
+tracks/0/type = "position_3d"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Robot/Model")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 0.3, 1, 0, 0.6, 0, 0.6, 1, 0, 0, 0, 0.9, 1, 0, 0.6, 0, 1.2, 1, 0, 0, 0)
+tracks/1/type = "rotation_3d"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Robot/Model")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = PackedFloat32Array(0, 1, 0, 0.0, 0, 1.0, 0.4, 1, 0, 0.866025, 0, 0.5, 0.8, 1, 0, 0.866025, 0, -0.5, 1.2, 1, 0, 0.0, 0, -1.0)
+tracks/2/type = "scale_3d"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("Robot/Model")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = PackedFloat32Array(0, 1, 1, 1, 1)
+
+[sub_resource type="Animation" id="Lose"]
+resource_name = "Lose"
+length = 0.7
+tracks/0/type = "position_3d"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Robot/Model")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 0.5, 1, 0, 0.3, 0, 0.7, 1, 0, 0.3, 0)
+tracks/1/type = "rotation_3d"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Robot/Model")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = PackedFloat32Array(0, 1, 0.0, 0, 0, 1.0, 0.4, 1, -0.707107, 0, 0, 0.707107, 0.55, 1, -0.642788, 0, 0, 0.766044, 0.7, 1, -0.707107, 0, 0, 0.707107)
+tracks/2/type = "scale_3d"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("Robot/Model")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = PackedFloat32Array(0, 1, 1, 1, 1)
+
+[sub_resource type="Animation" id="Pulse"]
+resource_name = "Pulse"
+length = 1.0
+loop_mode = 1
+tracks/0/type = "scale_3d"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath(".")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = PackedFloat32Array(0, 1, 1, 1, 1, 0.5, 1, 1.12, 1.12, 1.12, 1, 1, 1, 1, 1)
+
+[sub_resource type="AnimationLibrary" id="robot_library"]
+_data = {&"Hit": SubResource("Hit"), &"Lose": SubResource("Lose"), &"Walk": SubResource("Walk"), &"Win": SubResource("Win")}
+
+[sub_resource type="AnimationLibrary" id="button_library"]
+_data = {&"Pulse": SubResource("Pulse")}
+
+[sub_resource type="Environment" id="environment"]
+background_mode = 1
+background_color = Color(0.56, 0.8, 0.93, 1)
+ambient_light_source = 2
+ambient_light_color = Color(1, 1, 1, 1)
+ambient_light_energy = 0.5
+
+[node name="Main" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("environment")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-50, 30, 0)
+light_energy = 0.8
+
+[node name="Ground" type="Node3D" parent="."]
+
+[node name="Grass" type="MeshInstance3D" parent="Ground"]
+position = Vector3(0, -0.12, 0)
+mesh = SubResource("grass_mesh")
+
+[node name="Path" type="MeshInstance3D" parent="Ground"]
+position = Vector3(0, -0.02, -0.8)
+mesh = SubResource("path_mesh")
+
+[node name="Tree1" type="Node3D" parent="Ground"]
+position = Vector3(-2.5, 0, -3.4)
+
+[node name="Trunk" type="MeshInstance3D" parent="Ground/Tree1"]
+position = Vector3(0, 0.3, 0)
+mesh = SubResource("trunk_mesh")
+
+[node name="Leaves" type="MeshInstance3D" parent="Ground/Tree1"]
+position = Vector3(0, 1.4, 0)
+mesh = SubResource("tree_mesh")
+
+[node name="Tree2" type="Node3D" parent="Ground"]
+position = Vector3(2.6, 0, -4.2)
+
+[node name="Trunk" type="MeshInstance3D" parent="Ground/Tree2"]
+position = Vector3(0, 0.3, 0)
+mesh = SubResource("trunk_mesh")
+
+[node name="Leaves" type="MeshInstance3D" parent="Ground/Tree2"]
+position = Vector3(0, 1.4, 0)
+mesh = SubResource("tree_mesh")
+
+[node name="Tree3" type="Node3D" parent="Ground"]
+position = Vector3(-1.2, 0, -5.6)
+
+[node name="Trunk" type="MeshInstance3D" parent="Ground/Tree3"]
+position = Vector3(0, 0.3, 0)
+mesh = SubResource("trunk_mesh")
+
+[node name="Leaves" type="MeshInstance3D" parent="Ground/Tree3"]
+position = Vector3(0, 1.4, 0)
+mesh = SubResource("tree_mesh")
+
+[node name="Tree4" type="Node3D" parent="Ground"]
+position = Vector3(1.4, 0, -6.6)
+
+[node name="Trunk" type="MeshInstance3D" parent="Ground/Tree4"]
+position = Vector3(0, 0.3, 0)
+mesh = SubResource("trunk_mesh")
+
+[node name="Leaves" type="MeshInstance3D" parent="Ground/Tree4"]
+position = Vector3(0, 1.4, 0)
+mesh = SubResource("tree_mesh")
+
+[node name="Tree5" type="Node3D" parent="Ground"]
+position = Vector3(2.5, 0, -1.2)
+
+[node name="Trunk" type="MeshInstance3D" parent="Ground/Tree5"]
+position = Vector3(0, 0.3, 0)
+mesh = SubResource("trunk_mesh")
+
+[node name="Leaves" type="MeshInstance3D" parent="Ground/Tree5"]
+position = Vector3(0, 1.4, 0)
+mesh = SubResource("tree_mesh")
+
+[node name="Tree6" type="Node3D" parent="Ground"]
+position = Vector3(-2.6, 0, 0.2)
+
+[node name="Trunk" type="MeshInstance3D" parent="Ground/Tree6"]
+position = Vector3(0, 0.3, 0)
+mesh = SubResource("trunk_mesh")
+
+[node name="Leaves" type="MeshInstance3D" parent="Ground/Tree6"]
+position = Vector3(0, 1.4, 0)
+mesh = SubResource("tree_mesh")
+
+[node name="Robot" type="Node3D" parent="."]
+
+[node name="Shadow" type="MeshInstance3D" parent="Robot"]
+position = Vector3(0, 0.02, 0)
+mesh = SubResource("shadow_mesh")
+
+[node name="Model" type="Node3D" parent="Robot"]
+
+[node name="Body" type="MeshInstance3D" parent="Robot/Model"]
+position = Vector3(0, 0.5, 0)
+mesh = SubResource("body_mesh")
+
+[node name="Head" type="Node3D" parent="Robot/Model"]
+position = Vector3(0, 1, 0)
+
+[node name="HeadBox" type="MeshInstance3D" parent="Robot/Model/Head"]
+position = Vector3(0, 0.34, 0)
+mesh = SubResource("head_mesh")
+
+[node name="EyeLeft" type="MeshInstance3D" parent="Robot/Model/Head"]
+position = Vector3(-0.22, 0.4, 0.36)
+mesh = SubResource("eye_mesh")
+
+[node name="EyeRight" type="MeshInstance3D" parent="Robot/Model/Head"]
+position = Vector3(0.22, 0.4, 0.36)
+mesh = SubResource("eye_mesh")
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="Robot"]
+root_node = NodePath("../..")
+libraries = {&"": SubResource("robot_library")}
+
+[node name="Cam" type="Camera3D" parent="."]
+position = Vector3(0, 5.2, 8.2)
+rotation_degrees = Vector3(-28, 0, 0)
+fov = 45.0
+current = true
+
+[node name="Time" type="Node3D" parent="Cam"]
+position = Vector3(0, 1.5, -5)
+
+[node name="Bar" type="MeshInstance3D" parent="Cam/Time"]
+mesh = SubResource("bar_mesh")
+
+[node name="Left" type="Node3D" parent="Cam/Time"]
+position = Vector3(-0.75, 0, 0.02)
+
+[node name="Fill" type="MeshInstance3D" parent="Cam/Time/Left"]
+position = Vector3(0.75, 0, 0)
+mesh = SubResource("left_mesh")
+
+[node name="Score" type="Node3D" parent="Cam"]
+position = Vector3(0, 1.32, -5)
+
+[node name="Empty" type="MeshInstance3D" parent="Cam/Score"]
+visible = false
+mesh = SubResource("empty_mesh")
+
+[node name="Full" type="MeshInstance3D" parent="Cam/Score"]
+visible = false
+position = Vector3(0, 0, 0.02)
+mesh = SubResource("full_mesh")
+
+[node name="Button" type="Node3D" parent="Cam"]
+position = Vector3(0, -0.85, -4)
+
+[node name="Disc" type="MeshInstance3D" parent="Cam/Button"]
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("button_mesh")
+
+[node name="Icon" type="MeshInstance3D" parent="Cam/Button"]
+position = Vector3(0.03, 0, 0.05)
+rotation_degrees = Vector3(0, 0, -90)
+mesh = SubResource("icon_mesh")
+
+[node name="AnimationPlayer" type="AnimationPlayer" parent="Cam/Button"]
+libraries = {&"": SubResource("button_library")}
+autoplay = &"Pulse"

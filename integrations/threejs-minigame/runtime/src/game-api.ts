@@ -27,7 +27,7 @@ export interface GameNode {
   readonly removed: boolean;
   /** 找这个节点下面的节点，例如 robot.get("Head")。 */
   get(path: string): GameNode;
-  /** 点击这个节点或它下面的物体。前面的物体会挡住后面的，隐藏的物体不算。 */
+  /** 点击这个节点或它下面的物体。以手指按下时点中的为准，松开时调用。前面的物体会挡住后面的，隐藏的物体不算。 */
   onTap(fn: () => void): Stop;
   /** 按 Godot 里的名字播放动画，动画库里的写 "库名/动画名"。同一个播放器一次只播一个。 */
   play(animation: string, options?: PlayOptions): void;

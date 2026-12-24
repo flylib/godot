@@ -19,7 +19,7 @@ cd /Volumes/space/godot-threejs-m0/integrations/threejs-minigame/demo
 python3 tests/test_export.py --godot /Volumes/space/godot/bin/godot.macos.editor.arm64
 ```
 
-测试只在临时目录的工程副本中运行，分 11 组并行（约 55 秒）：内容与重复导出、场景反例、每类不支持内容的反例、目录导出与安全更新、输出位置反例、预设字段、编辑器操作（导出面板、预设丢失与恢复、Web 资源包）、含骨骼模型的 showcase 场景、隐藏节点、游戏代码的导出与更新、游戏代码的反例和初始文件。`--only 组名` 只跑一组，如 `--only editor`。`--artifact 新文件.zip` 保存导出的 ZIP，`--project-artifact 新目录` 保存机器人工程，`--showcase-artifact 新目录` 保存 showcase 工程和 Godot 参考姿势（供 `runtime/scripts/test-real.mjs` 对照），`--code-artifact 新目录` 保存带新建项目代码的工程。
+测试只在临时目录的工程副本中运行，分 12 组并行（约 55 秒）：内容与重复导出、场景反例、每类不支持内容的反例、目录导出与安全更新、输出位置反例、预设字段、编辑器操作（导出面板、预设丢失与恢复、Web 资源包）、含骨骼模型的 showcase 场景、隐藏节点、游戏代码的导出与更新、游戏代码的反例和初始文件、完整示例。`--only 组名` 只跑一组，如 `--only editor`。`--artifact 新文件.zip` 保存导出的 ZIP，`--project-artifact 新目录` 保存机器人工程，`--showcase-artifact 新目录` 保存 showcase 工程和 Godot 参考姿势（供 `runtime/scripts/test-real.mjs` 对照），`--code-artifact 新目录` 保存带新建项目代码的工程，`--example-artifact 新目录` 保存完整示例的工程。
 
 ## 导出
 
@@ -82,7 +82,7 @@ wechat/
 
 ## 游戏代码
 
-游戏逻辑用 TypeScript 或 JavaScript 写，放在 Godot 项目的 `game/` 文件夹，入口是 `main.ts` 或 `main.js` 默认导出的函数。能用的接口都在 `game/types/lite.d.ts`，VS Code 会据此补全和检查。
+游戏逻辑用 TypeScript 或 JavaScript 写，放在 Godot 项目的 `game/` 文件夹，入口是 `main.ts` 或 `main.js` 默认导出的函数。能用的接口都在 `game/types/lite.d.ts`，VS Code 会据此补全和检查。完整的小游戏见 [`examples/`](../examples/README.md)。
 
 - 打开：菜单「项目 → 工具 → Open Game Code Folder」。Godot 的文件面板不显示 `.ts`。已有的项目第一次点它时，会创建入口文件；以后只更新由插件生成的 `types/lite.d.ts`，不动你写的文件。
 - 试玩：导出后在微信开发者工具里看效果。在 Godot 里点「运行」不会执行这些代码。
@@ -97,7 +97,7 @@ wechat/
 2. 在 Inspector 的 Clip 填动画名，如 `Nod`；动画库里的写 `库名/动画名`。
 3. 只有多个 AnimationPlayer 有同名动画、又无法判断是哪个时，才需要设置 Player。目标节点内部的播放器优先。
 
-每个目标一个点击。前面的物体会挡住后面的。同一个 AnimationPlayer 一次只播一个动画；播完停在最后一帧；设为自动播放的动画会在开始时播放。
+每个目标一个点击。以手指按下时点中的为准，松开时触发，所以移动中的物体也能点中。前面的物体会挡住后面的。同一个 AnimationPlayer 一次只播一个动画；播完停在最后一帧；设为自动播放的动画会在开始时播放。
 
 ## 支持范围
 
@@ -114,7 +114,7 @@ wechat/
 
 会给出警告但仍导出：
 
-- 隐藏的节点会导出，开始时不显示，由游戏代码决定何时显示。它们计入包体，里面有不支持的内容时同样拒绝导出；不需要的请从场景里删除。隐藏的相机不会被选用。
+- 隐藏的节点会导出，开始时不显示，由游戏代码决定何时显示；项目里有游戏代码时不再警告。它们计入包体，里面有不支持的内容时同样拒绝导出；不需要的请从场景里删除。隐藏的相机不会被选用。
 - 没有 WorldEnvironment 时没有环境光，背光面是黑的，与 Godot 运行时一致（编辑器视口有预览光，看起来会更亮）。
 - 辉光、雾、色调映射等环境效果被忽略。
 - 点光源和聚光灯固定按平方反比衰减。把 Godot 中的 Attenuation 设为 2，两边效果才一致。

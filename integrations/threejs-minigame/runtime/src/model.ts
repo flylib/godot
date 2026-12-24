@@ -92,13 +92,18 @@ export async function loadLiteScene(read: (path: string) => Promise<ArrayBuffer>
     /** Filled by game code. */
     const tapHandlers = new WeakMap<any, Set<() => void>>();
     const ray = new Raycaster();
-    const isShown = (o: any) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
-    /** Returns the animation that a LiteInteraction started, if any. */
-    const tap = (ndcX: number, ndcY: number): string | null => {
+    const isShown = (o: any) => { for (; o; o = o.parent) { if (!o.visible) return false; if (o === scene) return true; } return false; };
+    /** The nearest visible object at this point, whether it reacts to taps or not. */
+    const pick = (ndcX: number, ndcY: number): any => {
       scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
       ray.setFromCamera(new Vector2(ndcX, ndcY), camera);
       // The nearest object wins, so things in front block what is behind them. three.js also hits hidden objects.
-      for (let node: any = ray.intersectObject(scene, true).find(hit => isShown(hit.object))?.object; node; node = node.parent) {
+      return ray.intersectObject(scene, true).find(hit => isShown(hit.object))?.object ?? null;
+    };
+    /** Taps what pick() returned earlier. Returns the animation that a LiteInteraction started, if any. */
+    const tapObject = (object: any): string | null => {
+      if (!isShown(object)) return null; // Hidden or removed since then.
+      for (let node = object; node; node = node.parent) {
         const clip = targets.get(node), handlers = [...tapHandlers.get(node) ?? []];
         if (clip === undefined && !handlers.length) continue;
         if (clip !== undefined) animations.play(clip);
@@ -107,7 +112,8 @@ export async function loadLiteScene(read: (path: string) => Promise<ArrayBuffer>
       }
       return null;
     };
-    return { spec, scene, camera, nodes, clips, animator: animations, tapHandlers, tap, dispose };
+    const tap = (ndcX: number, ndcY: number) => tapObject(pick(ndcX, ndcY));
+    return { spec, scene, camera, nodes, clips, animator: animations, tapHandlers, pick, tapObject, tap, dispose };
   } catch (err) { dispose(); throw err; }
 }
 export type LiteScene = Awaited<ReturnType<typeof loadLiteScene>>;

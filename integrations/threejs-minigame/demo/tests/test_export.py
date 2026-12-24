@@ -761,6 +761,22 @@ def test_code_checks(editor, demo, tmp, artifact=None):
         shutil.copytree(new, artifact)
 
 
+def test_example(editor, example, tmp, artifact=None):
+    """The complete game in examples/ exports without any complaint."""
+    project, env = make_project(example, tmp)
+    run(editor, project, env, "example: import", ["--editor", "--import"], True)
+    out = tmp / "example"
+    out.mkdir()
+    log = run(editor, project, env, "example: export", ["--export-release", "WeChat Mini Game", str(out / "x.json")], True)
+    require("WARNING: WeChat Lite" not in log, f"the example exports with warnings:\n{log}")
+    for name in ["main.ts", "rules.ts"]:
+        require((out / "game" / name).read_bytes() == (example / "game" / name).read_bytes(), f"{name} differs")
+    scene = json.loads((out / "scene.json").read_text())
+    require({c["source"] for c in scene["clips"]} == {"Walk", "Hit", "Win", "Lose", "Pulse"}, "animations of the example differ")
+    if artifact:
+        shutil.copytree(out, artifact)
+
+
 def test_content(editor, demo, tmp, artifact=None):
     """Content package, re-export and plugin switching."""
     project, env = make_project(demo, tmp)
@@ -813,6 +829,7 @@ def main():
     parser.add_argument("--project-artifact", type=Path, help="Optional copy of the project folder to nonexistent path")
     parser.add_argument("--showcase-artifact", type=Path, help="Optional copy of the showcase project, for runtime/scripts/test-real.mjs")
     parser.add_argument("--code-artifact", type=Path, help="Optional copy of the project of a new Three.js project, with its game code")
+    parser.add_argument("--example-artifact", type=Path, help="Optional copy of the exported example, for the smoke check with --game test/example-check")
     parser.add_argument("--only", help="Run only the group with this name, e.g. editor")
     args = parser.parse_args()
     editor = args.godot.resolve()
@@ -839,10 +856,11 @@ def main():
                 "hidden": (test_hidden,),
                 "code": (test_code,),
                 "code_checks": (test_code_checks, args.code_artifact and args.code_artifact.expanduser()),
+                "example": (test_example, args.example_artifact and args.example_artifact.expanduser()),
                 "showcase": (test_showcase, args.showcase_artifact and args.showcase_artifact.expanduser()),
             }
             require(not args.only or args.only in groups, f"--only must be one of {', '.join(groups)}")
-            jobs = [pool.submit(test, editor, base, tmp / name, *extra) for name, (test, *extra) in groups.items() if args.only in (None, name)]
+            jobs = [pool.submit(test, editor, demo.parent / "examples/catch-the-robot" if name == "example" else base, tmp / name, *extra) for name, (test, *extra) in groups.items() if args.only in (None, name)]
         for job in jobs:
             job.result()
     print("PASS all Godot integration checks", flush=True)

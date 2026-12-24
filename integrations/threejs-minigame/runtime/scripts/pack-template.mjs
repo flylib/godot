@@ -37,6 +37,9 @@ declare global {
   const console: Record<"log" | "info" | "warn" | "error", (...data: any[]) => void>;
 }
 `);
+// The example is a project of its own, with the same files for the code editor.
+files["../../../../examples/catch-the-robot/game/types/lite.d.ts"] = files["../game_template/types/lite.d.ts"];
+files["../../../../examples/catch-the-robot/game/tsconfig.json"] = await readFile(join(addon, "game_template/tsconfig.json"));
 if (args[0]) {
   for (const [path, bytes] of Object.entries(files)) {
     const current = await readFile(join(target, path)).catch(() => null);

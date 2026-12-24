@@ -11,7 +11,7 @@
 - `src/game.ts` 实现接口，`src/animation.ts` 播放动画，`src/model.ts` 加载场景。
 - `npm run pack-template` 同时用 `src/game-api.ts` 生成插件里的 `game_template/types/lite.d.ts`。改了接口后要重新生成，`npm test` 会检查。
 - 游戏代码抛出的错误会停止运行并弹窗「游戏代码出错」。控制台里的错误对象带有 `game/` 中的文件和行号，TypeScript 也能对应到源码行。
-- `npm run smoke -- 工程目录 --game 代码目录` 用指定的代码代替工程里的 `game/`，在 Chromium 中运行。`test/game-check` 是配合机器人工程的例子。
+- `npm run smoke -- 工程目录 --game 代码目录` 用指定的代码代替工程里的 `game/`，在 Chromium 中运行。`test/game-check` 是配合机器人工程的例子，`test/example-check` 会自动玩 `examples/catch-the-robot` 导出的工程：赢一局，再输一局。
 
 ## 构建
 

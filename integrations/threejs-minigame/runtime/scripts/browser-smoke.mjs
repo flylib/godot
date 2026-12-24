@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const name=process.argv[2]??"robot-lights";
-const imageAt=process.argv.indexOf("--image"); // Save the first frame of the scene as PNG.
+const imageAt=process.argv.indexOf("--image"); // Save the first frame of the scene as PNG, or the last one that the game check asked for.
 const gameAt=process.argv.indexOf("--game"); // Run the game code in this folder instead of the project's own.
 const image=imageAt>0?resolve(process.argv[imageAt+1]):null;
 // Exported projects open in the orientation chosen in the preset.
@@ -38,7 +38,8 @@ const shim = `
 for(const name of ["AbortController","AbortSignal","TextDecoder"]) delete window[name];
 const mode = ${JSON.stringify(info.mode)}, CLIPS = ${JSON.stringify(data["scene.json"]?JSON.parse(Buffer.from(data["scene.json"],"base64")).interactions.map(i=>i.action.clip):[])}, PACKAGE = ${JSON.stringify(data)};
 const canvas = document.getElementById("surface"), handlers = new Map();
-canvas.requestAnimationFrame=fn=>setTimeout(()=>{fn(performance.now());if(captureNextFrame && capture){captureNextFrame=false;capture();}},16);
+// A check may set __FRAME_MS__ to get through long games with fewer frames.
+canvas.requestAnimationFrame=fn=>setTimeout(()=>{fn(performance.now());if(captureNextFrame && capture){captureNextFrame=false;capture();}},window.__FRAME_MS__??16);
 canvas.cancelAnimationFrame=id=>clearTimeout(id);
 const nativeContext=canvas.getContext.bind(canvas);
 let readback=null, png=null, capture=null, captureNextFrame=false;
@@ -104,7 +105,8 @@ const validate = `
  for(let i=0;i<50 && s.status!==expected && s.status!=="error";i++)await nap(20);
  if(s.status!==expected)throw Error("status="+s.status+" "+s.error);
  if(!s.drawCalls || !readback || readback.count<20) throw Error("no visible model pixel: "+JSON.stringify(readback));
- const pixels=readback, firstFrame=png;
+ const pixels=readback;let image=png;
+ const shot=async()=>{captureNextFrame=true;for(let i=0;i<50 && captureNextFrame;i++)await nap(20);image=png;}; // Replaces the picture for --image.
  if(mode==="texture" && (!s.textureSize || s.textureSize[0]!==2 || s.textureSize[1]!==2))throw Error("PNG size mismatch");
  if(mode==="robot" && CLIPS.length && !${gameAt>0}){
    const [x0,y0,x1,y1]=pixels.bounds;
@@ -121,7 +123,7 @@ const validate = `
    s.tapFrameChecksum=readback.checksum;
  }
  // Game code made for this check drives itself through these.
- if(window.__GAME_CHECK__)s.game=await window.__GAME_CHECK__({emit,nap,state:s});
+ if(window.__GAME_CHECK__)s.game=await window.__GAME_CHECK__({emit,nap,shot,state:s});
  else if(${gameAt>0})throw Error("the game code did not set __GAME_CHECK__");
  if(s.error)throw Error("runtime error: "+s.error);
  await nap(150);
@@ -133,12 +135,12 @@ const validate = `
  s.dispose();await nap(100);
  const count=[...handlers.values()].reduce((n,set)=>n+set.size,0);
  if(count || !s.disposed)throw Error("listener disposal failed: "+count);
- document.getElementById("result").textContent=JSON.stringify({pass:true,image:firstFrame,kind:"Chromium WebGL2 with mocked wx APIs",snapshot,listenerCount:count});
+ document.getElementById("result").textContent=JSON.stringify({pass:true,image,kind:"Chromium WebGL2 with mocked wx APIs",snapshot,listenerCount:count});
 })().catch(err=>document.getElementById("result").textContent=JSON.stringify({pass:false,error:String(err),runtimeError:window.__THREE_LITE_M0__?.error}));
 `;
 const html='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; img-src data:; style-src \'unsafe-inline\'"><canvas id="surface"></canvas><pre id="result">pending</pre><script>'+shim+'</script><script>'+bundle+'</script><script>'+validate+'</script>';
 const page=join(temp,"smoke.html");await writeFile(page,html);
-const run=spawnSync(chrome,["--headless=new","--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-component-update","--disable-sync","--disable-extensions","--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader","--user-data-dir="+profile,"--window-size="+size.join(","),"--virtual-time-budget="+(gameAt>0?20000:4000),"--dump-dom",pathToFileURL(page).href],{encoding:"utf8",timeout:40000,maxBuffer:16*1024*1024});
+const run=spawnSync(chrome,["--headless=new","--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-component-update","--disable-sync","--disable-extensions","--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader","--user-data-dir="+profile,"--window-size="+size.join(","),"--virtual-time-budget="+(gameAt>0?60000:4000),"--dump-dom",pathToFileURL(page).href],{encoding:"utf8",timeout:40000,maxBuffer:16*1024*1024});
 let result;
 try {
  const match=run.stdout?.match(/<pre id="result">([^<]+)<\/pre>/);

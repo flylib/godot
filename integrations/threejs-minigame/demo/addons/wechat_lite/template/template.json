@@ -5,8 +5,8 @@
   "files": [
     {
       "path": "game.js",
-      "bytes": 671353,
-      "sha256": "3514f1c130418e981200cbe1cdb58d1e787544a884cbc145c220d3fe868246fc"
+      "bytes": 671520,
+      "sha256": "d005b32e0b8026448152af44b08998175fa80941c4024b624bada391df08ca0a"
     },
     {
       "path": "game/main.js",

@@ -1,3 +1,5 @@
 .godot/
 *.zip
 *.log
+*.uid
+*.import

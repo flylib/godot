@@ -22,6 +22,7 @@ const MAX_NODES := 4096
 var root: Node
 var issues := PackedStringArray()
 var warnings := PackedStringArray()
+var hidden_warnings := PackedStringArray() ## Only of interest without game code, which can show the nodes.
 ## What the exporter needs, and what the GLB must contain when read back.
 var camera_id := ""
 var nodes: Array[Dictionary] = [] ## Every node that game code can find, by its path in Godot.
@@ -144,7 +145,7 @@ func _check_node(node: Node, hidden := false) -> void:
 			return
 		# scene.json tells the runtime what is hidden; glTF needs an extension for it, which three.js does not know.
 		if not node.visible:
-			warnings.append("%s: hidden. It is exported, but stays hidden until game code shows it." % _path(node))
+			hidden_warnings.append("%s: hidden. It is exported, but stays hidden until game code shows it." % _path(node))
 			node.visible = true
 		# These two are not nodes in glTF, so hide what is below them.
 		hidden = node is Skeleton3D or node is BoneAttachment3D

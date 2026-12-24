@@ -1,15 +1,18 @@
-import { AmbientLight, AnimationMixer, Color, LoopOnce, LoopPingPong, LoopRepeat, PerspectiveCamera, Raycaster, Scene, Vector2 } from "three";
+import { AmbientLight, Color, PerspectiveCamera, Raycaster, Scene, Vector2 } from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { createAnimator } from "./animation";
 import { decodeUtf8, inspectGLB, parseManifest, parseScene, verifyManifestScene } from "./contract";
-import type { SceneSpec } from "./contract";
 
-const LOOPS = { none: LoopOnce, linear: LoopRepeat, pingpong: LoopPingPong };
 /** Names change on the way from Godot through glTF to three.js; extras.lite_id does not. */
-export function findByLiteId(root: any, liteId: string): any {
-  const found: any[] = [];
-  root.traverse((n: any) => { if (n.userData?.lite_id === liteId) found.push(n); });
-  if (found.length !== 1) throw new Error("GLB requires exactly one node with lite_id " + liteId + "; found " + found.length);
-  return found[0];
+function indexNodes(root: any): Map<string, any> {
+  const found = new Map<string, any>();
+  root.traverse((n: any) => {
+    const id = n.userData?.lite_id;
+    if (id === undefined) return;
+    if (found.has(id)) throw new Error("the GLB has several nodes with lite_id " + id);
+    found.set(id, n);
+  });
+  return found;
 }
 export function disposeTree(root: any): void {
   const seen = new Set<any>();
@@ -48,62 +51,63 @@ export async function loadLiteScene(read: (path: string) => Promise<ArrayBuffer>
   scene.background = new Color(...(spec.background as [number, number, number]));
   const light = spec.ambientLight;
   scene.add(new AmbientLight(new Color(light.color[0], light.color[1], light.color[2]), light.intensity));
-  const models = new Map<string, { gltf: any; mixer: AnimationMixer }>();
-  const actions = new Map<string, any>();
+  const { file } = spec.models[0];
+  const data = await verifiedLengthRead(file);
+  inspectGLB(data);
+  const gltf: any = await new GLTFLoader().parseAsync(data, "");
+  scene.add(gltf.scene);
+  let animator: ReturnType<typeof createAnimator> | undefined;
+  // Game code may take nodes out of the scene, so keep what has to be released.
+  const loaded: any[] = [];
+  gltf.scene.traverse((o: any) => { loaded.push(o); });
   const dispose = () => {
-    for (const m of models.values()) { m.mixer.stopAllAction(); m.mixer.uncacheRoot(m.gltf.scene); }
-    disposeTree(scene); scene.clear(); models.clear(); actions.clear();
+    animator?.dispose();
+    for (const o of loaded) if (!o.parent) disposeTree(o);
+    disposeTree(scene); scene.clear();
   };
   try {
-    for (const model of spec.models) {
-      const data = await verifiedLengthRead(model.file);
-      inspectGLB(data);
-      const gltf = await new GLTFLoader().parseAsync(data, "");
-      scene.add(gltf.scene); // add before resolution, so failure disposes the loaded assets.
-      models.set(model.id, { gltf, mixer: new AnimationMixer(gltf.scene) });
-    }
-    const camera = findByLiteId(models.get(spec.camera.model)!.gltf.scene, spec.camera.node);
-    if (!(camera instanceof PerspectiveCamera)) throw new Error("not a perspective camera: " + spec.camera.node);
-    for (const clip of spec.clips) {
-      const m = models.get(clip.model)!;
-      const candidates = m.gltf.animations.filter((c: any) => c.name === clip.name);
-      if (candidates.length !== 1 || candidates[0].duration <= 0) throw new Error("missing, duplicate, or empty clip: " + clip.name);
-      const action = m.mixer.clipAction(candidates[0]);
-      action.setLoop(LOOPS[clip.loop], clip.loop === "none" ? 1 : Infinity);
-      action.clampWhenFinished = true; // Godot keeps the last pose.
-      actions.set(clip.id, action);
-    }
-    // Like Godot, one player plays one animation at a time.
-    const play = (id: string) => {
-      const player = spec.clips.find(c => c.id === id)!.player;
-      const others = spec.clips.filter(c => c.player === player && c.id !== id).map(c => actions.get(c.id)).filter(a => a.isScheduled());
-      if (others.length) {
-        // three.js puts nodes back in their first pose when an action stops; Godot leaves them where they are.
-        const poses: [any, any, any, any][] = [];
-        scene.traverse((n: any) => { poses.push([n, n.position.clone(), n.quaternion.clone(), n.scale.clone()]); });
-        others.forEach(a => a.stop());
-        for (const [n, position, quaternion, scale] of poses) { n.position.copy(position); n.quaternion.copy(quaternion); n.scale.copy(scale); }
-      }
-      actions.get(id).reset().play();
+    const ids = indexNodes(gltf.scene);
+    const byId = (id: string) => {
+      const node = ids.get(id);
+      if (!node) throw new Error("the GLB has no node with lite_id " + id);
+      return node;
     };
-    for (const clip of spec.clips) if (clip.autoplay) play(clip.id);
-    const targets = new Map(spec.interactions.map(i => [findByLiteId(scene, i.target), i]));
+    const nodes = new Map<string, any>();
+    for (const n of spec.nodes) {
+      const node = byId(n.id);
+      node.visible = n.visible;
+      nodes.set(n.path, node);
+    }
+    gltf.scene.traverse((o: any) => { o.rotation.reorder("YXZ"); }); // Godot's default order; the rotation stays the same.
+    const camera = byId(spec.camera.node);
+    if (!(camera instanceof PerspectiveCamera)) throw new Error("not a perspective camera: " + spec.camera.node);
+    const clips = spec.clips.map(clip => {
+      const candidates = gltf.animations.filter((c: any) => c.name === clip.name);
+      if (candidates.length !== 1 || candidates[0].duration <= 0) throw new Error("missing, duplicate, or empty clip: " + clip.name);
+      return { id: clip.id, player: clip.player, loop: clip.loop, data: candidates[0] };
+    });
+    const animations = animator = createAnimator(gltf.scene, clips);
+    for (const clip of spec.clips) if (clip.autoplay) animations.play(clip.id);
+    const targets = new Map(spec.interactions.map(i => [byId(i.target), i.action.clip]));
+    /** Filled by game code. */
+    const tapHandlers = new WeakMap<any, Set<() => void>>();
     const ray = new Raycaster();
+    const isShown = (o: any) => { for (; o; o = o.parent) if (!o.visible) return false; return true; };
+    /** Returns the animation that a LiteInteraction started, if any. */
     const tap = (ndcX: number, ndcY: number): string | null => {
       scene.updateMatrixWorld(true); camera.updateMatrixWorld(true);
       ray.setFromCamera(new Vector2(ndcX, ndcY), camera);
-      // The nearest object wins, so things in front block what is behind them.
-      for (let node: any = ray.intersectObject(scene, true)[0]?.object; node; node = node.parent) {
-        const interaction = targets.get(node);
-        if (!interaction) continue;
-        play(interaction.action.clip);
-        return interaction.action.clip;
+      // The nearest object wins, so things in front block what is behind them. three.js also hits hidden objects.
+      for (let node: any = ray.intersectObject(scene, true).find(hit => isShown(hit.object))?.object; node; node = node.parent) {
+        const clip = targets.get(node), handlers = [...tapHandlers.get(node) ?? []];
+        if (clip === undefined && !handlers.length) continue;
+        if (clip !== undefined) animations.play(clip);
+        for (const fn of handlers) fn();
+        return clip ?? null;
       }
       return null;
     };
-    return {
-      spec: spec as SceneSpec, scene, camera, models, actions, play, tap, dispose,
-      update: (seconds: number) => { for (const m of models.values()) m.mixer.update(seconds); },
-    };
+    return { spec, scene, camera, nodes, clips, animator: animations, tapHandlers, tap, dispose };
   } catch (err) { dispose(); throw err; }
 }
+export type LiteScene = Awaited<ReturnType<typeof loadLiteScene>>;

@@ -37,16 +37,18 @@ func export_scene(reader: SceneReader) -> void:
 		return
 	_report_duplicates(data)
 	scene = {
-		"schemaVersion": 2,
-		"runtimeVersion": "0.2.0",
+		"schemaVersion": 3,
+		"runtimeVersion": "0.3.0",
 		"entryScene": MODEL_ID,
 		"models": [{"id": MODEL_ID, "file": MODEL_FILE}],
+		"nodes": reader.nodes,
 		"camera": {"model": MODEL_ID, "node": reader.camera_id},
 		"background": _linear(reader.background),
 		# three.js divides ambient light by PI, Godot does not.
 		"ambientLight": {"color": _linear(reader.ambient["color"]), "intensity": reader.ambient["energy"] * PI},
 		"clips": reader.clips.map(func(c: Dictionary) -> Dictionary: return {
-			"id": c["id"], "model": MODEL_ID, "name": c["id"], "player": c["player"], "loop": c["loop"], "autoplay": c["autoplay"]}),
+			"id": c["id"], "model": MODEL_ID, "name": c["id"], "player": c["player"], "loop": c["loop"], "autoplay": c["autoplay"],
+			"source": c["source"], "playerPath": c["path"]}),
 		"interactions": reader.interactions.map(func(i: Dictionary) -> Dictionary: return {
 			"event": i["event"], "target": i["target"], "action": {"type": "playClip", "clip": i["clip"]}}),
 	}
@@ -89,6 +91,9 @@ static func _verify(data: Dictionary, reader: SceneReader) -> String:
 	for key: String in found:
 		if found[key] != reader.expected[key]:
 			return "%d %s expected, %d found." % [reader.expected[key], key, found[key]]
+	for node in reader.nodes:
+		if not ids.has(node["id"]):
+			return "node \"%s\" is missing." % node["path"]
 	if not ids.has(reader.camera_id) or not nodes[ids[reader.camera_id]].has("camera"):
 		return "the camera is missing."
 	for interaction in reader.interactions:

@@ -8757,8 +8757,11 @@ msgstr "可导出微信小游戏工程。"
 msgid "Models, skeletal animation, lights, tap to animate."
 msgstr "支持模型、骨骼动画、灯光和点击播放动画。"
 
-msgid "No textures, shadows, 2D, UI, sound or scripts yet."
-msgstr "暂不支持贴图、阴影、2D、UI、声音和脚本。"
+msgid "Game logic is written in TypeScript."
+msgstr "游戏逻辑用 TypeScript 编写。"
+
+msgid "No textures, shadows, 2D, UI or sound yet."
+msgstr "暂不支持贴图、阴影、2D、UI 和声音。"
 
 msgid "Previewed with the Compatibility renderer."
 msgstr "编辑器中使用兼容渲染器预览。"

@@ -11,9 +11,13 @@ def get_files(root):
     """Returns (path in the new project, source path) pairs."""
     source = Path(root) / "integrations" / "threejs-minigame"
     addon = source / "demo" / "addons" / "wechat_lite"
+    code = addon / "game_template"
     files = [
         ("export_presets.cfg", source / "project_template" / "export_presets.cfg"),
         ("main.tscn", source / "demo" / "scenes" / "robot.tscn"),
+        ("game/main.ts", source / "project_template" / "game" / "main.ts"),
+        ("game/tsconfig.json", code / "tsconfig.json"),
+        ("game/types/lite.d.ts", code / "types" / "lite.d.ts"),
     ]
     for path in sorted(addon.rglob("*")):
         if path.is_file() and not path.name.endswith(SKIPPED_SUFFIXES):

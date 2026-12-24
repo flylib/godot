@@ -1,16 +1,20 @@
-export const RUNTIME_VERSION = "0.2.0";
+export const RUNTIME_VERSION = "0.3.0";
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
 export type Loop = "none" | "linear" | "pingpong";
-/** `camera.node` and `interactions[].target` are `extras.lite_id` values in the GLB, not node names. Colors are linear. */
+/**
+ * `nodes[].id`, `camera.node` and `interactions[].target` are `extras.lite_id` values in the GLB, not node names.
+ * `nodes[].path`, `clips[].source` and `clips[].playerPath` are what the user sees in Godot. Colors are linear.
+ */
 export type SceneSpec = {
-  schemaVersion: 2;
+  schemaVersion: 3;
   runtimeVersion: string;
   entryScene: string;
   models: { id: string; file: string }[];
+  nodes: { id: string; path: string; visible: boolean }[];
   camera: { model: string; node: string };
   background: number[];
   ambientLight: { color: number[]; intensity: number };
-  clips: { id: string; model: string; name: string; player: string; loop: Loop; autoplay: boolean }[];
+  clips: { id: string; model: string; name: string; player: string; loop: Loop; autoplay: boolean; source: string; playerPath: string }[];
   interactions: { event: "tap"; target: string; action: { type: "playClip"; clip: string } }[];
 };
 export type Manifest = { schemaVersion: 1; files: { path: string; bytes: number; sha256: string }[] };
@@ -31,6 +35,11 @@ function id(v: unknown, context: string): string {
   const s = str(v, context);
   need(/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(s), context + ": invalid id");
   return s;
+}
+/** Names and paths from Godot may contain anything. */
+function label(v: unknown, context: string): string {
+  need(typeof v === "string" && v.length > 0 && v.length <= 4096, context + ": invalid name");
+  return v;
 }
 function list(v: unknown, name: string, min = 1, max = 32): any[] {
   need(Array.isArray(v) && v.length >= min && v.length <= max, name + ": expected " + min + ".." + max + " entries");
@@ -73,28 +82,35 @@ export function parseManifest(input: unknown): Manifest {
   return { schemaVersion: 1, files };
 }
 export function parseScene(input: unknown): SceneSpec {
-  const s = record(input, ["schemaVersion", "runtimeVersion", "entryScene", "models", "camera", "background", "ambientLight", "clips", "interactions"], "scene");
-  need(s.schemaVersion === 2 && s.runtimeVersion === RUNTIME_VERSION, "unsupported scene/runtime schema; export again with the matching addon");
-  const models = list(s.models, "models").map((v) => {
+  const s = record(input, ["schemaVersion", "runtimeVersion", "entryScene", "models", "nodes", "camera", "background", "ambientLight", "clips", "interactions"], "scene");
+  need(s.schemaVersion === 3 && s.runtimeVersion === RUNTIME_VERSION, "unsupported scene/runtime schema; export again with the matching addon");
+  const models = list(s.models, "models", 1, 1).map((v) => {
     const m = record(v, ["id", "file"], "model");
     need(/^assets\/.+\.glb$/.test(localPath(m.file)), "only local assets/*.glb models are supported");
     return { id: id(m.id, "model id"), file: m.file };
   });
   const modelIds = unique(models.map(m => m.id), "model IDs");
   need(modelIds.has(id(s.entryScene, "entryScene")), "entryScene model missing");
+  const nodes = list(s.nodes, "nodes", 1, 4096).map(v => {
+    const n = record(v, ["id", "path", "visible"], "node");
+    need(typeof n.visible === "boolean", "node visible: expected boolean");
+    return { id: id(n.id, "node id"), path: label(n.path, "node path"), visible: n.visible };
+  });
+  const nodeIds = unique(nodes.map(n => n.id), "node IDs");
+  unique(nodes.map(n => n.path), "node paths");
   const camera = record(s.camera, ["model", "node"], "camera");
   need(modelIds.has(id(camera.model, "camera model")), "camera model missing");
-  id(camera.node, "camera node");
+  need(nodeIds.has(id(camera.node, "camera node")), "camera node missing");
   const background = rgb(s.background, "background");
   const light = record(s.ambientLight, ["color", "intensity"], "ambientLight");
   rgb(light.color, "ambientLight color");
   number(light.intensity, 0, 1000, "ambientLight intensity");
   const clips = list(s.clips, "clips", 0, 512).map(v => {
-    const clip = record(v, ["id", "model", "name", "player", "loop", "autoplay"], "clip");
+    const clip = record(v, ["id", "model", "name", "player", "loop", "autoplay", "source", "playerPath"], "clip");
     need(modelIds.has(id(clip.model, "clip model")), "clip model missing");
     need(["none", "linear", "pingpong"].includes(clip.loop), "unsupported clip loop mode");
     need(typeof clip.autoplay === "boolean", "clip autoplay: expected boolean");
-    return { id: id(clip.id, "clip id"), model: clip.model, name: str(clip.name, "clip name"), player: id(clip.player, "clip player"), loop: clip.loop as Loop, autoplay: clip.autoplay };
+    return { id: id(clip.id, "clip id"), model: clip.model, name: str(clip.name, "clip name"), player: id(clip.player, "clip player"), loop: clip.loop as Loop, autoplay: clip.autoplay, source: label(clip.source, "clip source"), playerPath: label(clip.playerPath, "clip player path") };
   });
   const clipIds = unique(clips.map(c => c.id), "clip IDs");
   unique(clips.map(c => c.model + ":" + c.name), "clip names");
@@ -104,10 +120,11 @@ export function parseScene(input: unknown): SceneSpec {
     need(i.event === "tap", "unsupported interaction event");
     const a = record(i.action, ["type", "clip"], "action");
     need(a.type === "playClip" && clipIds.has(id(a.clip, "action clip")), "unsupported action or clip missing");
-    return { event: "tap" as const, target: id(i.target, "interaction target"), action: { type: "playClip" as const, clip: a.clip } };
+    need(nodeIds.has(id(i.target, "interaction target")), "interaction target missing");
+    return { event: "tap" as const, target: i.target, action: { type: "playClip" as const, clip: a.clip } };
   });
   unique(interactions.map(i => i.target), "tap target");
-  return { schemaVersion: 2, runtimeVersion: RUNTIME_VERSION, entryScene: s.entryScene, models, camera, background, ambientLight: light, clips, interactions };
+  return { schemaVersion: 3, runtimeVersion: RUNTIME_VERSION, entryScene: s.entryScene, models, nodes, camera, background, ambientLight: light, clips, interactions };
 }
 export function verifyManifestScene(m: Manifest, s: SceneSpec): void {
   const expected = new Set(["scene.json", ...s.models.map(model => model.file)]);

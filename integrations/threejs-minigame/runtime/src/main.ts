@@ -1,11 +1,16 @@
 import { BoxGeometry, Color, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, SRGBColorSpace, Texture, WebGLRenderer, REVISION } from "three";
 import { installAbortController, installTextDecoder } from "./contract";
+import { createGame, GameCodeError } from "./game";
+import type { GameSession } from "./game";
 import { disposeTree, loadLiteScene } from "./model";
-import { createTapRecognizer, createWechatHost, ndc } from "./platform-wechat";
+import type { LiteScene } from "./model";
+import { createPointerTracker, createTapRecognizer, createWechatHost, ndc } from "./platform-wechat";
 
 declare const wx: any;
 declare const __LITE_MODE__: "primitive" | "texture" | "robot";
 declare const GameGlobal: any;
+/** Added by scripts/bundle.mjs: loads game/main.js. */
+declare const __liteGame: () => any;
 const scope: any = typeof globalThis !== "undefined" ? globalThis : GameGlobal;
 const platform = typeof wx !== "undefined" ? wx : scope.wx;
 const startAt = Date.now();
@@ -20,13 +25,15 @@ function start() {
   let renderer: WebGLRenderer | undefined;
   let scene: Scene | undefined;
   let camera: PerspectiveCamera | undefined;
-  let loaded: Awaited<ReturnType<typeof loadLiteScene>> | undefined;
+  let loaded: LiteScene | undefined;
+  let session: GameSession | undefined;
   let frame: any = null;
   let active = true, stopped = false, last = 0;
   let winWidth = 1, winHeight = 1;
   let cube: Mesh | undefined;
   let pendingReady: (() => void) | null = null;
   let tapper: ReturnType<typeof createTapRecognizer> | undefined;
+  let pointer: ReturnType<typeof createPointerTracker> | undefined;
   const handlers: { off: string; fn: (...args: any[]) => void }[] = [];
   const bind = (on: string, off: string, fn: (...args: any[]) => void, required = false) => {
     if (!platform?.[on] || !platform?.[off]) {
@@ -35,11 +42,12 @@ function start() {
     }
     platform[on](fn); handlers.push({ off, fn });
   };
-  const pause = () => { active = false; last = 0; tapper?.cancel(); if (frame !== null) { host?.cancel(frame); frame = null; } };
+  const pause = () => { active = false; last = 0; tapper?.cancel(); pointer?.cancel(); if (frame !== null) { host?.cancel(frame); frame = null; } };
   const teardown = () => {
     if (stopped) return;
-    stopped = true; pause(); pendingReady = null;
+    stopped = true; session?.end(); pause(); pendingReady = null;
     handlers.splice(0).forEach(h => platform?.[h.off]?.(h.fn));
+    session?.dispose(); session = undefined;
     if (loaded) { loaded.dispose(); loaded = undefined; }
     else if (scene) { disposeTree(scene); scene.clear(); }
     renderer?.dispose();
@@ -48,12 +56,17 @@ function start() {
   };
   state.dispose = () => { teardown(); if (state.status !== "error") state.status = "disposed"; };
   function fail(err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    if (stopped) return;
+    const fromGame = err instanceof GameCodeError, cause = fromGame ? err.original : err;
+    const message = cause instanceof Error ? cause.message : String(cause);
+    const title = fromGame ? "游戏代码出错" : state.playableMs === null ? "小游戏初始化失败" : "小游戏运行出错";
     state.status = "error"; state.error = message;
-    console.error("[Godot Lite M0]", message);
+    console.error("[Godot Lite M0]", title + "：" + message);
+    // On its own, so that DevTools shows the file and line in game/, also for TypeScript.
+    if (cause instanceof Error) console.error(cause);
     teardown();
     // A WebGL2 capability error cannot be rendered on the unavailable GL context.
-    platform?.showModal?.({ title: "小游戏初始化失败", content: message.slice(0, 180), showCancel: false });
+    platform?.showModal?.({ title, content: message.slice(0, 180), showCancel: false });
   }
   const resize = () => {
     if (!host || !renderer || !camera) return;
@@ -67,7 +80,7 @@ function start() {
     if (!host || !renderer || !scene || !camera) throw new Error("render state incomplete");
     if (host.gl.isContextLost?.()) throw new Error("WebGL context lost; relaunch required");
     renderer.render(scene, camera);
-    if (renderer.info.render.calls < 1) throw new Error("no geometry drawn");
+    if (cube && renderer.info.render.calls < 1) throw new Error("no geometry drawn"); // A game may start with an empty screen.
     const glError = host.gl.getError();
     if (glError !== host.gl.NO_ERROR) throw new Error("WebGL draw failed with error " + glError);
     state.drawCalls = renderer.info.render.calls;
@@ -79,7 +92,7 @@ function start() {
     const delta = last === 0 ? 0 : Math.min(Math.max((now - last) / 1000, 0), 0.1);
     last = now;
     try {
-      if (loaded) loaded.update(delta);
+      if (session) session.update(delta);
       else if (cube) cube.rotation.y += delta * 0.7;
       if (host.gl.isContextLost?.()) throw new Error("WebGL context lost; relaunch required");
       renderer.render(scene, camera);
@@ -94,10 +107,32 @@ function start() {
     if (active) ready();
     else { state.status = status + "_waiting_visible"; pendingReady = ready; }
   }
+  /** Loads the scene and starts the game code. Also used to restart, while the old scene stays on screen. */
+  async function openScene() {
+    const next = await loadLiteScene(host!.readBytes);
+    if (stopped) { next.dispose(); return false; }
+    const old = { session, loaded, scene };
+    loaded = next; scene = next.scene; camera = next.camera; cube = undefined;
+    session = createGame(next, () => ({ width: winWidth, height: winHeight }), () => { openScene().catch(fail); });
+    resize();
+    old.session?.dispose();
+    if (old.loaded) old.loaded.dispose();
+    else if (old.scene) { disposeTree(old.scene); old.scene.clear(); }
+    const { game, run: runGame } = session;
+    runGame(() => {
+      const code = __liteGame(), main = code?.default ?? code;
+      if (typeof main !== "function") throw new Error("game/main must export a default function");
+      const result = main(game);
+      if (typeof result?.then === "function") result.then(null, (err: unknown) => { if (session?.game === game) fail(new GameCodeError(err)); });
+    });
+    return true;
+  }
   async function run() {
     host = createWechatHost(platform, scope);
     state.webgl = host.gl.getParameter?.(host.gl.VERSION) ?? "WebGL2 methods present";
     renderer = new WebGLRenderer({ canvas: host.canvas as any, context: host.gl, antialias: true, alpha: false, preserveDrawingBuffer: false });
+    const { memory } = renderer.info;
+    state.memory = () => ({ geometries: memory.geometries, textures: memory.textures });
     scene = new Scene(); scene.background = new Color("#17283b");
     camera = new PerspectiveCamera(50, 1, 0.1, 100); camera.position.set(0, 0, 4);
     const mat = new MeshBasicMaterial({ color: "#45b4e6" });
@@ -106,7 +141,7 @@ function start() {
     resize(); checkFrame();
     state.primitiveMs = Date.now() - startAt;
     state.status = "primitive_ready"; info("primitive_ready", state.primitiveMs);
-    bind("onHide", "offHide", pause, true);
+    bind("onHide", "offHide", () => { try { pause(); } catch (err) { fail(err); } }, true);
     bind("onShow", "offShow", () => {
       if (stopped) return;
       active = true; last = 0;
@@ -123,12 +158,12 @@ function start() {
         state.textureSize = [image.width, image.height]; info("texture_ready", state.textureSize);
       });
     } else if (__LITE_MODE__ === "robot") {
-      const result = await loadLiteScene(host.readBytes);
-      if (stopped) { result.dispose(); return; }
-      // Commit the replacement scene before destroying the temporary primitive.
-      disposeTree(scene); scene.clear(); cube = undefined;
-      loaded = result; scene = result.scene; camera = result.camera;
-      resize();
+      if (!await openScene()) return;
+      const touch = (tapEvent: (e: any) => void, pointerEvent: (e: any) => void) => (e: any) => {
+        try { pointerEvent(e); } catch (err) { fail(err); }
+        if (!stopped) tapEvent(e);
+      };
+      pointer = createPointerTracker((kind, x, y, dx, dy) => session?.pointer(kind, x, y, dx, dy));
       tapper = createTapRecognizer((x, y) => {
         if (!loaded || !active || stopped || x < 0 || x > winWidth || y < 0 || y > winHeight) return;
         const [nx, ny] = ndc(x, y, winWidth, winHeight);
@@ -137,13 +172,13 @@ function start() {
           if (clip) { state.taps++; state.clip = clip; info("tap_play", clip); }
         } catch (err) { fail(err); }
       });
-      bind("onTouchStart", "offTouchStart", tapper.start, true);
-      bind("onTouchMove", "offTouchMove", tapper.move, true);
-      bind("onTouchEnd", "offTouchEnd", tapper.end, true);
-      bind("onTouchCancel", "offTouchCancel", tapper.cancel, true);
+      bind("onTouchStart", "offTouchStart", touch(tapper.start, pointer.start), true);
+      bind("onTouchMove", "offTouchMove", touch(tapper.move, pointer.move), true);
+      bind("onTouchEnd", "offTouchEnd", touch(tapper.end, pointer.end), true);
+      bind("onTouchCancel", "offTouchCancel", touch(tapper.cancel, pointer.cancel), true);
       whenVisible("robot_ready", () => {
         state.playableMs = Date.now() - startAt;
-        info("robot_ready", { ms: state.playableMs, clips: result.spec.clips.map(c => c.id) });
+        info("robot_ready", { ms: state.playableMs, clips: loaded!.spec.clips.map(c => c.id) });
       });
     }
   }

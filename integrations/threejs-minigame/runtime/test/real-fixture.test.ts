@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Box3, Vector3 } from "three";
-import { findByLiteId, loadLiteScene } from "../src/model";
+import { loadLiteScene } from "../src/model";
 import { inspectGLB } from "../src/contract";
+const byId = (app: any, id: string) => app.nodes.get(app.spec.nodes.find((n: any) => n.id === id).path);
 const dir = process.env.LITE_FIXTURE_DIR!;
 const read = async (path: string) => Uint8Array.from(readFileSync(join(dir, path))).buffer;
 test("real Godot export: camera, lights and every tap target work", async () => {
@@ -17,9 +18,9 @@ test("real Godot export: camera, lights and every tap target work", async () => 
     app.camera.aspect = 320 / 480; app.camera.updateProjectionMatrix(); app.scene.updateMatrixWorld(true);
     assert.equal(app.tap(5, 5), null);
     for (const i of app.spec.interactions) {
-      const at = new Box3().setFromObject(findByLiteId(app.scene, i.target), true).getCenter(new Vector3()).project(app.camera);
+      const at = new Box3().setFromObject(byId(app, i.target), true).getCenter(new Vector3()).project(app.camera);
       assert.equal(app.tap(at.x, at.y), i.action.clip, "tap on " + i.target);
-      assert.ok(app.actions.get(i.action.clip).isRunning());
+      assert.ok(app.animator.actions.get(i.action.clip).isRunning());
     }
   } finally { app.dispose(); }
 });
@@ -32,12 +33,12 @@ test("animations move everything exactly as in Godot", { skip: !existsSync(poses
   for (const s of samples) {
     if (s.clip !== last || s.after) {
       app?.dispose(); app = await loadLiteScene(read);
-      if (s.after) { app.play(s.after.clip); app.update(s.after.time); }
-      app.play(s.clip); last = s.clip; app.time = 0;
+      if (s.after) { app.animator.play(s.after.clip); app.animator.update(s.after.time); }
+      app.animator.play(s.clip); last = s.clip; app.time = 0;
     }
-    app.update(s.time - app.time); app.time = s.time;
+    app.animator.update(s.time - app.time); app.time = s.time;
     app.scene.updateMatrixWorld(true);
-    let node = findByLiteId(app.scene, s.target);
+    let node = byId(app, s.target);
     if (s.child) { const found: any[] = []; node.traverse((n: any) => { if (n.name.startsWith(s.child)) found.push(n); }); node = found[0]; }
     const d = node.localToWorld(new Vector3(...(s.local as [number, number, number]))).distanceTo(new Vector3(...(s.world as [number, number, number])));
     worst = Math.max(worst, d);

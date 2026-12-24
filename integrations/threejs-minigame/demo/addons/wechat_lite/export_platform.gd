@@ -15,6 +15,7 @@ const MAX_PACKAGE_MIB := 20.0
 const SceneReader = preload("res://addons/wechat_lite/scene_reader.gd")
 const GlbExporter = preload("res://addons/wechat_lite/glb_exporter.gd")
 const PackageWriter = preload("res://addons/wechat_lite/package_writer.gd")
+const GameCode = preload("res://addons/wechat_lite/game_code.gd")
 
 func _get_name() -> String:
 	return "WeChat Lite"
@@ -133,9 +134,11 @@ func _export_project(preset: EditorExportPreset, _debug: bool, path: String, _fl
 		return _fail(get_config_error())
 	var reader := SceneReader.new()
 	reader.read(_entry_path(preset))
-	if not reader.issues.is_empty():
+	var code := GameCode.new()
+	code.read()
+	if not reader.issues.is_empty() or not code.issues.is_empty():
 		reader.free_scene()
-		return _fail_all(reader.issues)
+		return _fail_all(reader.issues + code.issues)
 	var model := GlbExporter.new()
 	model.export_scene(reader)
 	reader.free_scene()
@@ -156,6 +159,9 @@ func _export_project(preset: EditorExportPreset, _debug: bool, path: String, _fl
 	if package.has("error"):
 		return _fail(package["error"])
 	files = package["files"]
+	if not code.files.is_empty():
+		files.erase(GameCode.PLACEHOLDER)
+		files.merge(code.files)
 	var orientation: Variant = preset.get(ORIENTATION_OPTION)
 	var settings: Dictionary = {} # Only what is filled in: these replace values in an existing project.
 	if not _text_option(preset, NAME_OPTION).is_empty():
@@ -168,12 +174,14 @@ func _export_project(preset: EditorExportPreset, _debug: bool, path: String, _fl
 		defaults["projectname"] = project_name
 	files[PackageWriter.GAME_CONFIG] = PackageWriter.edit_json(files[PackageWriter.GAME_CONFIG], {"deviceOrientation": ORIENTATIONS[0 if orientation == null else orientation]})
 	files[PackageWriter.PROJECT_CONFIG] = PackageWriter.edit_project_config(files[PackageWriter.PROJECT_CONFIG], defaults)
+	if code.uses_typescript:
+		files[PackageWriter.PROJECT_CONFIG] = PackageWriter.enable_typescript(files[PackageWriter.PROJECT_CONFIG])
 	if files[PackageWriter.GAME_CONFIG].is_empty() or files[PackageWriter.PROJECT_CONFIG].is_empty():
 		return _fail("The addon runtime template has an invalid configuration file.")
 	var total_bytes := 0
 	for bytes: PackedByteArray in files.values():
 		total_bytes += bytes.size()
-	var warnings := reader.warnings + model.warnings
+	var warnings := reader.warnings + model.warnings + code.warnings
 	var max_size: Variant = preset.get(MAX_SIZE_OPTION)
 	var max_mib: float = MAIN_PACKAGE_MIB if max_size == null else max_size
 	var size_mib := total_bytes / 1048576.0
@@ -181,11 +189,11 @@ func _export_project(preset: EditorExportPreset, _debug: bool, path: String, _fl
 		return _fail("The project is %.2f MiB; Package > Max Size allows %.2f MiB. The model takes %.2f MiB." % [size_mib, max_mib, model.glb.size() / 1048576.0])
 	if size_mib > MAIN_PACKAGE_MIB:
 		warnings.append("The project is %.2f MiB. WeChat allows 4 MiB without subpackages, so it cannot be uploaded yet." % size_mib)
-	var write_error: String = PackageWriter.write_zip(output, files) if as_zip else PackageWriter.write_directory(output, files, settings)
+	var write_error: String = PackageWriter.write_zip(output, files) if as_zip else PackageWriter.write_directory(output, files, settings, code.uses_typescript)
 	if not write_error.is_empty():
 		return _fail(write_error)
 	if not as_zip:
-		warnings.append_array(PackageWriter.overridden_settings(output, settings))
+		warnings.append_array(PackageWriter.overridden_settings(output, settings, code.uses_typescript))
 	for warning in warnings:
 		add_message(EXPORT_MESSAGE_WARNING, "WeChat Lite", warning)
 		print("WeChat Lite warning: " + warning)
@@ -196,7 +204,7 @@ func _export_project(preset: EditorExportPreset, _debug: bool, path: String, _fl
 func _fail_all(issues: PackedStringArray) -> Error:
 	for issue in issues:
 		add_message(EXPORT_MESSAGE_ERROR, "WeChat Lite", issue)
-	push_error("WeChat Lite: %d problem(s) in the scene:\n- %s" % [issues.size(), "\n- ".join(issues)])
+	push_error("WeChat Lite: %d problem(s):\n- %s" % [issues.size(), "\n- ".join(issues)])
 	return ERR_INVALID_DATA
 
 func _fail(message: String, error: Error = FAILED) -> Error:

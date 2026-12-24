@@ -1,8 +1,17 @@
 # Godot Lite · 微信小游戏 Three.js runtime
 
-> 当前为 0.2.0（场景 JSON v2，与插件一起发布，不读 v1）。下文标有 M0 或日期的小节是历史记录，其中的 schemaVersion=1、`robot.glb`、哈希和大小不再适用。
+> 当前为 0.3.0（场景 JSON v3，与插件一起发布，不读旧版本；旧工程重新导出即可）。下文标有 M0 或日期的小节是历史记录，其中的 schemaVersion=1、`robot.glb`、哈希和大小不再适用。
 
 本目录是原生微信小游戏输出的独立 TypeScript 运行时。Godot 编辑器插件在相邻的 ../demo 中呈现和导出 3D 内容；运行时不修改 Godot 内核或完整 Web/WASM/PCK 导出流程。轻量包不含 Godot WASM/PCK、网络请求、登录、下载执行 JS、第三方服务或贴图/压缩解码器。
+
+## 游戏接口
+
+场景加载后，runtime 调用工程里 `game/main.js` 默认导出的函数，并传入 `game`。接口和说明都在 `src/game-api.ts`，设计见 `../docs/game-logic-plan.md`。
+
+- `src/game.ts` 实现接口，`src/animation.ts` 播放动画，`src/model.ts` 加载场景。
+- `npm run pack-template` 同时用 `src/game-api.ts` 生成插件里的 `game_template/types/lite.d.ts`。改了接口后要重新生成，`npm test` 会检查。
+- 游戏代码抛出的错误会停止运行并弹窗「游戏代码出错」。控制台里的错误对象带有 `game/` 中的文件和行号，TypeScript 也能对应到源码行。
+- `npm run smoke -- 工程目录 --game 代码目录` 用指定的代码代替工程里的 `game/`，在 Chromium 中运行。`test/game-check` 是配合机器人工程的例子。
 
 ## 构建
 

@@ -4,10 +4,10 @@
 
 ## 新建项目
 
-用本分支编译的编辑器，在「新建项目」窗口选 **Three.js**。新项目已启用导出插件，带导出预设 WeChat Mini Game 和可点击的示例场景 `main.tscn`，打开后可直接导出。导出目录要选在项目文件夹之外。
+用本分支编译的编辑器，在「新建项目」窗口选 **Three.js**。新项目已启用导出插件，带导出预设 WeChat Mini Game、可点击的示例场景 `main.tscn` 和游戏代码 `game/main.ts`，打开后可直接导出。导出目录要选在项目文件夹之外。
 
 - Three.js 不是 Godot 的渲染器：编辑器里用兼容渲染器预览，导出后由 Three.js 运行。
-- 项目文件在编译时打包进编辑器，来自 `demo/addons/wechat_lite`、`demo/scenes/robot.tscn` 和 `project_template/`。改了这些文件后，要重新编译编辑器，新项目才会用上；已有项目不会自动更新。
+- 项目文件在编译时打包进编辑器，来自 `demo/addons/wechat_lite`、`demo/scenes/robot.tscn` 和 `project_template/`；`game/` 里的 `tsconfig.json` 和 `types/lite.d.ts` 来自插件的 `game_template/`。改了这些文件后，要重新编译编辑器，新项目才会用上；已有项目不会自动更新。
 - 目标文件夹里已有同名文件时会拒绝创建，不覆盖。
 
 ## 使用
@@ -19,7 +19,7 @@ cd /Volumes/space/godot-threejs-m0/integrations/threejs-minigame/demo
 python3 tests/test_export.py --godot /Volumes/space/godot/bin/godot.macos.editor.arm64
 ```
 
-测试只在临时目录的工程副本中运行，分 8 组并行（约 55 秒）：内容与重复导出、场景反例、每类不支持内容的反例、目录导出与安全更新、输出位置反例、预设字段、编辑器操作（导出面板、预设丢失与恢复、Web 资源包）、含骨骼模型的 showcase 场景。`--only 组名` 只跑一组，如 `--only editor`。`--artifact 新文件.zip` 保存导出的 ZIP，`--project-artifact 新目录` 保存机器人工程，`--showcase-artifact 新目录` 保存 showcase 工程和 Godot 参考姿势（供 `runtime/scripts/test-real.mjs` 对照）。
+测试只在临时目录的工程副本中运行，分 11 组并行（约 55 秒）：内容与重复导出、场景反例、每类不支持内容的反例、目录导出与安全更新、输出位置反例、预设字段、编辑器操作（导出面板、预设丢失与恢复、Web 资源包）、含骨骼模型的 showcase 场景、隐藏节点、游戏代码的导出与更新、游戏代码的反例和初始文件。`--only 组名` 只跑一组，如 `--only editor`。`--artifact 新文件.zip` 保存导出的 ZIP，`--project-artifact 新目录` 保存机器人工程，`--showcase-artifact 新目录` 保存 showcase 工程和 Godot 参考姿势（供 `runtime/scripts/test-real.mjs` 对照），`--code-artifact 新目录` 保存带新建项目代码的工程。
 
 ## 导出
 
@@ -70,7 +70,8 @@ mkdir "$WORK/wechat"
 wechat/
 ├── game.js / game.json / THREE-LICENSE.txt   # 来自 addons/wechat_lite/template
 ├── project.config.json                       # 首次生成
-├── scene.json          # schemaVersion=2 / runtimeVersion=0.2.0
+├── game/               # 游戏代码；项目里没有时，只有一个空的 main.js
+├── scene.json          # schemaVersion=3 / runtimeVersion=0.3.0
 ├── assets/main.glb     # 整个场景
 ├── manifest.json       # scene+GLB bytes / SHA-256，不含自身
 └── .wechat-lite.json   # 导出清单，用于安全更新
@@ -78,6 +79,17 @@ wechat/
 
 - 模型超过 8 MiB 会拒绝；整个工程的上限见预设字段。
 - `template/` 是预构建的 runtime，由 `runtime/` 中的 `npm run pack-template` 生成并提交到 Git。不要手工修改；改了 runtime 源码后必须重新生成，`npm test` 会检查是否一致。
+
+## 游戏代码
+
+游戏逻辑用 TypeScript 或 JavaScript 写，放在 Godot 项目的 `game/` 文件夹，入口是 `main.ts` 或 `main.js` 默认导出的函数。能用的接口都在 `game/types/lite.d.ts`，VS Code 会据此补全和检查。
+
+- 打开：菜单「项目 → 工具 → Open Game Code Folder」。Godot 的文件面板不显示 `.ts`。已有的项目第一次点它时，会创建入口文件；以后只更新由插件生成的 `types/lite.d.ts`，不动你写的文件。
+- 试玩：导出后在微信开发者工具里看效果。在 Godot 里点「运行」不会执行这些代码。
+- 改代码：在 Godot 项目里改，然后重新导出。直接改微信工程里的代码，下次导出会停下来提示，不会覆盖。
+- 导出时原样复制 `.ts` 和 `.js`，由开发者工具编译；有 `.ts` 时，自动在 `project.config.json` 里开启 TypeScript 编译。类型写错**不会**拦下导出或运行，要看 VS Code 的提示。
+- 不导出：`.d.ts`、以 `.` 开头的文件和其他类型的文件。`.json` 和 `node_modules` 会给出警告，因为代码加载不了它们。
+- 拒绝导出：缺少入口文件、同名的 `.ts` 和 `.js`、文件名或文件夹名含有字母、数字、`_`、`-`、`.` 以外的字符、符号链接。
 
 ## 点击播放动画
 
@@ -102,7 +114,7 @@ wechat/
 
 会给出警告但仍导出：
 
-- 隐藏的节点不导出。
+- 隐藏的节点会导出，开始时不显示，由游戏代码决定何时显示。它们计入包体，里面有不支持的内容时同样拒绝导出；不需要的请从场景里删除。隐藏的相机不会被选用。
 - 没有 WorldEnvironment 时没有环境光，背光面是黑的，与 Godot 运行时一致（编辑器视口有预览光，看起来会更亮）。
 - 辉光、雾、色调映射等环境效果被忽略。
 - 点光源和聚光灯固定按平方反比衰减。把 Godot 中的 Attenuation 设为 2，两边效果才一致。

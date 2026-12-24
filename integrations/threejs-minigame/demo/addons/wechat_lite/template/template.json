@@ -1,12 +1,17 @@
 {
   "schemaVersion": 1,
-  "runtimeVersion": "0.2.0",
+  "runtimeVersion": "0.3.0",
   "three": "0.188.0",
   "files": [
     {
       "path": "game.js",
-      "bytes": 662741,
-      "sha256": "43a46048df560349e26d4df6ab24a74d4140af278bba9fec6fd32ed435020f42"
+      "bytes": 671353,
+      "sha256": "3514f1c130418e981200cbe1cdb58d1e787544a884cbc145c220d3fe868246fc"
+    },
+    {
+      "path": "game/main.js",
+      "bytes": 123,
+      "sha256": "66d7d43e55572ba865f2cd88858e870862c635df05371a976e6688eccc209a94"
     },
     {
       "path": "game.json",

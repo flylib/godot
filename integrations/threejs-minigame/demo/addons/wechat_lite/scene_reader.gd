@@ -16,12 +16,15 @@ const TRANSFORM_VALUES := ["position", "rotation", "rotation_degrees", "quaterni
 const ENVIRONMENT_IGNORED := ["glow_enabled", "fog_enabled", "volumetric_fog_enabled", "ssao_enabled", "ssil_enabled", "ssr_enabled", "sdfgi_enabled", "adjustment_enabled", "tonemap_mode"]
 const LOOP_NAMES := {Animation.LOOP_NONE: "none", Animation.LOOP_LINEAR: "linear", Animation.LOOP_PINGPONG: "pingpong"}
 const BAKE_FPS := 30.0
+## Keep in sync with runtime/src/contract.ts.
+const MAX_NODES := 4096
 
 var root: Node
 var issues := PackedStringArray()
 var warnings := PackedStringArray()
 ## What the exporter needs, and what the GLB must contain when read back.
 var camera_id := ""
+var nodes: Array[Dictionary] = [] ## Every node that game code can find, by its path in Godot.
 var background := Color.BLACK
 var ambient := {"color": Color.BLACK, "energy": 0.0}
 var clips: Array[Dictionary] = []
@@ -62,11 +65,12 @@ func read(path: String) -> void:
 		_prepare_player(player)
 	for node in _interaction_nodes:
 		_read_interaction(node)
+	_list_nodes()
 	_check_manual_ids()
 	if not issues.is_empty():
 		return
 	# Only the exported copy loses these; the user's scene is untouched.
-	for node: Node in _hidden + _interaction_nodes + _environments:
+	for node: Node in _interaction_nodes + _environments:
 		if is_instance_valid(node):
 			node.get_parent().remove_child(node)
 			node.free()
@@ -124,7 +128,7 @@ static func _join(prefix: String, path: NodePath) -> String:
 	var name := String(path).trim_prefix("./")
 	return name if prefix.is_empty() or prefix == "." else (prefix if name == "." else prefix + "/" + name)
 
-func _check_node(node: Node) -> void:
+func _check_node(node: Node, hidden := false) -> void:
 	var script: Script = node.get_script()
 	if script != null and script.resource_path == INTERACTION_SCRIPT:
 		_interaction_nodes.append(node)
@@ -134,14 +138,18 @@ func _check_node(node: Node) -> void:
 	var kind := node.get_class()
 	if kind not in NODE_TYPES:
 		_issue(node, "node type %s is not supported." % kind)
-	elif node is Node3D and not node.visible:
-		# The runtime ignores glTF visibility, so a hidden node would show up. Leave it out instead.
+	elif node is Node3D and (hidden or not node.visible):
 		if node == root:
-			_issue(node, "the root node is hidden, so there is nothing to export.")
+			_issue(node, "the root node is hidden, so there is nothing to show.")
 			return
-		_hidden.append(node)
-		warnings.append("%s: hidden, not exported." % _path(node))
-		return
+		# scene.json tells the runtime what is hidden; glTF needs an extension for it, which three.js does not know.
+		if not node.visible:
+			warnings.append("%s: hidden. It is exported, but stays hidden until game code shows it." % _path(node))
+			node.visible = true
+		# These two are not nodes in glTF, so hide what is below them.
+		hidden = node is Skeleton3D or node is BoneAttachment3D
+		if not hidden:
+			_hidden.append(node)
 	if node is Node3D and node.top_level:
 		_issue(node, "Top Level is not supported.")
 	if node is MeshInstance3D:
@@ -164,7 +172,7 @@ func _check_node(node: Node) -> void:
 		if node.get_child_count() > 0:
 			_issue(node, "a WorldEnvironment cannot have children.")
 	for child in node.get_children():
-		_check_node(child)
+		_check_node(child, hidden)
 
 func _check_mesh(node: MeshInstance3D) -> void:
 	var mesh := node.mesh
@@ -265,7 +273,8 @@ static func _is_inert(material: Material, name: String) -> bool:
 
 func _check_camera(camera: Camera3D) -> void:
 	expected["cameras"] += 1
-	_cameras.append(camera)
+	if not _is_hidden(camera):
+		_cameras.append(camera)
 	if camera.projection != Camera3D.PROJECTION_PERSPECTIVE:
 		_issue(camera, "only perspective cameras are supported.")
 	if camera.keep_aspect != Camera3D.KEEP_HEIGHT or camera.h_offset != 0.0 or camera.v_offset != 0.0:
@@ -346,7 +355,7 @@ func _prepare_player(player: AnimationPlayer) -> void:
 			continue
 		var clip_name := _unique_name("%s_%s" % [_path(player), source], "clip")
 		library.add_animation(clip_name, animation)
-		clips.append({"id": clip_name, "source": source, "node": player, "player": player_id, "channels": channels,
+		clips.append({"id": clip_name, "source": source, "node": player, "path": _path(player), "player": player_id, "channels": channels,
 			"loop": LOOP_NAMES[animation.loop_mode], "autoplay": player.autoplay == String(source)})
 	player.autoplay = ""
 	for name in player.get_animation_library_list():
@@ -365,9 +374,6 @@ func _prepare_tracks(player: AnimationPlayer, source: StringName, animation_root
 		var node := animation_root.get_node_or_null(NodePath(path.get_concatenated_names()))
 		var property := String(path.get_concatenated_subnames())
 		var type := animation.track_get_type(i)
-		if _hidden.any(func(h: Node) -> bool: return node != null and (h == node or h.is_ancestor_of(node))):
-			animation.remove_track(i)
-			continue
 		if not node is Node3D:
 			problem = "the target is missing or is not a Node3D"
 		elif type == Animation.TYPE_VALUE:
@@ -440,7 +446,7 @@ func _read_interaction(node: Node) -> void:
 	if target.get_class() not in ["Node3D", "MeshInstance3D"]:
 		_issue(node, "a LiteInteraction must be a child of a Node3D or MeshInstance3D, not %s." % target.get_class())
 		return
-	if not (target is MeshInstance3D or target.find_children("*", "MeshInstance3D", true, false).any(func(m: Node) -> bool: return m.is_visible())):
+	if not (target is MeshInstance3D or target.find_children("*", "MeshInstance3D", true, false).size() > 0):
 		_issue(node, "\"%s\" has no mesh to tap." % target.name)
 		return
 	var wanted: StringName = node.get("clip")
@@ -462,7 +468,18 @@ func _read_interaction(node: Node) -> void:
 		return
 	interactions.append({"event": "tap", "target": id, "clip": matches[0]["id"]})
 
-## Referenced nodes are found by extras.lite_id, because glTF and three.js both rename nodes.
+func _is_hidden(node: Node) -> bool:
+	return _hidden.any(func(h: Node) -> bool: return h == node or h.is_ancestor_of(node))
+
+func _list_nodes(node: Node = root) -> void:
+	if node is Node3D and not node is Skeleton3D and not node is BoneAttachment3D:
+		nodes.append({"id": _assign_id(node), "path": "." if node == root else _path(node), "visible": node not in _hidden})
+		if nodes.size() == MAX_NODES + 1:
+			issues.append("The scene has more than %d nodes." % MAX_NODES)
+	for child in node.get_children():
+		_list_nodes(child)
+
+## Nodes are found by extras.lite_id, because glTF and three.js both rename nodes.
 func _assign_id(node: Node) -> String:
 	var extras: Variant = node.get_meta("extras", {})
 	if not extras is Dictionary:

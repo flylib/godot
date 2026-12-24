@@ -58,6 +58,37 @@ export function createWechatHost(wx: any, scope: any) {
 export function ndc(x: number, y: number, width: number, height: number): [number, number] {
   return [2 * x / width - 1, 1 - 2 * y / height];
 }
+/** Follows the first finger; others are ignored until it is lifted. */
+export function createPointerTracker(send: (kind: "press" | "drag" | "release", x: number, y: number, dx: number, dy: number) => void) {
+  let active: { id: number; x: number; y: number } | null = null;
+  const point = (list: any, id?: number) => {
+    const p = [...(list ?? [])].find((t: any) => id === undefined || (t.identifier ?? 0) === id);
+    const x = Number(p?.clientX ?? p?.pageX), y = Number(p?.clientY ?? p?.pageY);
+    return Number.isFinite(x) && Number.isFinite(y) ? { id: p.identifier ?? 0, x, y } : null;
+  };
+  const release = (at: { x: number; y: number } | null) => {
+    const last = active; active = null;
+    if (last) { const { x, y } = at ?? last; send("release", x, y, x - last.x, y - last.y); }
+  };
+  return {
+    start(e: any) {
+      if (active) return;
+      active = point(e.changedTouches?.length ? e.changedTouches : e.touches);
+      if (active) send("press", active.x, active.y, 0, 0);
+    },
+    move(e: any) {
+      const p = active && (point(e.changedTouches, active.id) ?? point(e.touches, active.id));
+      if (!active || !p || (p.x === active.x && p.y === active.y)) return;
+      const { x, y } = active; active = p;
+      send("drag", p.x, p.y, p.x - x, p.y - y);
+    },
+    end(e: any) {
+      const p = active && point(e.changedTouches, active.id);
+      if (p) release(p); else if (!e.touches?.length) release(null);
+    },
+    cancel() { release(null); },
+  };
+}
 /** One finger, <=12 CSS px and <=500ms. Do not invent a click on cancelled or multi-touch gestures. */
 export function createTapRecognizer(onTap: (x: number, y: number) => void, now = Date.now) {
   let active: { id: number; x: number; y: number; at: number } | null = null;

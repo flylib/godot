@@ -36,7 +36,7 @@ static func edit_json(bytes: PackedByteArray, values: Dictionary) -> PackedByteA
 		return PackedByteArray()
 	var changed := false
 	for key: String in values:
-		if expected.has(key) and expected[key] == values[key]:
+		if expected.has(key) and _is_same(expected[key], values[key]):
 			continue
 		changed = true
 		var value := JSON.stringify(values[key])
@@ -51,6 +51,10 @@ static func edit_json(bytes: PackedByteArray, values: Dictionary) -> PackedByteA
 	if JSON.parse_string(text) != expected:
 		return PackedByteArray()
 	return text.to_utf8_buffer()
+
+## GDScript cannot compare values of different types, such as false and an array.
+static func _is_same(a: Variant, b: Variant) -> bool:
+	return typeof(a) == typeof(b) and a == b
 
 ## Start and end of the value of a top-level key in valid JSON; (0, 0) if absent.
 static func _find_json_value(text: String, key: String) -> Vector2i:
@@ -89,15 +93,38 @@ static func edit_project_config(bytes: PackedByteArray, settings: Dictionary) ->
 		settings["isGameTourist"] = settings["appid"] == TOURIST_APP_ID
 	return edit_json(bytes, settings)
 
+## DevTools only compiles .ts files if the project asks for it. Keeps other compiler plugins, such as "sass".
+static func enable_typescript(bytes: PackedByteArray) -> PackedByteArray:
+	var text := bytes.get_string_from_utf8()
+	var config: Variant = JSON.parse_string(text)
+	if not config is Dictionary or not config.get("setting", {}) is Dictionary:
+		return PackedByteArray()
+	var plugins: Variant = config.get("setting", {}).get("useCompilerPlugins")
+	if plugins is Array and "typescript" in plugins:
+		return bytes
+	var setting := {"useCompilerPlugins": (plugins if plugins is Array else []) + ["typescript"]}
+	if not config.has("setting"):
+		return edit_json(bytes, {"setting": setting})
+	var span := _find_json_value(text, "setting")
+	var edited := edit_json(text.substr(span.x, span.y - span.x).to_utf8_buffer(), setting)
+	if edited.is_empty():
+		return edited
+	return (text.left(span.x) + edited.get_string_from_utf8() + text.substr(span.y)).to_utf8_buffer()
+
 ## DevTools lets project.private.config.json win over project.config.json, and that file belongs to the user.
-static func overridden_settings(root: String, settings: Dictionary) -> PackedStringArray:
+static func overridden_settings(root: String, settings: Dictionary, typescript: bool) -> PackedStringArray:
 	var result := PackedStringArray()
 	var path := root.path_join(PRIVATE_CONFIG)
 	var private: Variant = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
 	if private is Dictionary:
 		for key: String in settings:
-			if private.has(key) and private[key] != settings[key]:
+			if private.has(key) and not _is_same(private[key], settings[key]):
 				result.append("%s sets %s to \"%s\", which overrides \"%s\" from the preset. Change it in DevTools or in that file." % [PRIVATE_CONFIG, key, private[key], settings[key]])
+		var setting: Variant = private.get("setting")
+		if typescript and setting is Dictionary and setting.has("useCompilerPlugins"):
+			var plugins: Variant = setting["useCompilerPlugins"]
+			if not plugins is Array or not "typescript" in plugins:
+				result.append("%s turns off TypeScript, so the game code will not run. Add \"typescript\" to setting.useCompilerPlugins in that file." % PRIVATE_CONFIG)
 	return result
 
 static func sha256(bytes: PackedByteArray) -> String:
@@ -185,8 +212,8 @@ static func _verify_zip(path: String, expected: Dictionary) -> Error:
 		return err
 	var seen: Dictionary = {}
 	for filename: String in reader.get_files():
-		# ZIPPacker writes the fixed assets/ directory entry automatically.
-		if filename == "assets/":
+		# ZIPPacker adds an entry for every folder.
+		if filename.ends_with("/") and expected.keys().any(func(p: String) -> bool: return p.begins_with(filename)):
 			continue
 		if not expected.has(filename) or seen.has(filename) or reader.read_file(filename) != expected[filename]:
 			reader.close()
@@ -199,8 +226,8 @@ static func _verify_zip(path: String, expected: Dictionary) -> Error:
 	return reader.close()
 
 ## Creates the project in an empty folder, or updates one written by an earlier export.
-## Files that the exporter does not own are never touched, except for `settings` in an existing project.config.json.
-static func write_directory(root: String, files: Dictionary, settings: Dictionary) -> String:
+## Files that the exporter does not own are never touched, except for `settings` and TypeScript in an existing project.config.json.
+static func write_directory(root: String, files: Dictionary, settings: Dictionary, typescript: bool) -> String:
 	files = files.duplicate()
 	var plan := _plan_update(root, files)
 	if not plan["error"].is_empty():
@@ -208,17 +235,19 @@ static func write_directory(root: String, files: Dictionary, settings: Dictionar
 	if plan["keep_config"]:
 		# DevTools keeps the user's own settings here, so change only what the preset fills in.
 		files[PROJECT_CONFIG] = edit_project_config(FileAccess.get_file_as_bytes(root.path_join(PROJECT_CONFIG)), settings)
+		if typescript and not files[PROJECT_CONFIG].is_empty():
+			files[PROJECT_CONFIG] = enable_typescript(files[PROJECT_CONFIG])
 		if files[PROJECT_CONFIG].is_empty():
 			return "Unable to update %s. Delete it, then export again to recreate it." % PROJECT_CONFIG
 	files[MARKER] = _marker(files) # Written last.
 
 	# DevTools recompiles on every write, so only replace files whose bytes changed.
 	var changed: Array[String] = []
+	var removed: Array[String] = plan["removed"]
 	for path: String in files:
 		var target := root.path_join(path)
-		if not FileAccess.file_exists(target) or FileAccess.get_file_as_bytes(target) != files[path]:
+		if _find_other_case(removed, path) != "" or not FileAccess.file_exists(target) or FileAccess.get_file_as_bytes(target) != files[path]:
 			changed.append(path)
-	var removed: Array[String] = plan["removed"]
 	if changed.is_empty() and removed.is_empty():
 		return ""
 
@@ -251,7 +280,7 @@ static func _plan_update(root: String, files: Dictionary) -> Dictionary:
 			plan["error"] = "%s is invalid or from another version. Export to an empty folder." % MARKER
 			return plan
 		for item: Variant in marker["files"]:
-			if not item is Dictionary or not item.get("sha256") is String or not _is_safe_path(item.get("path")):
+			if not item is Dictionary or not item.get("sha256") is String or not is_safe_path(item.get("path")):
 				plan["error"] = "%s has an invalid entry. Export to an empty folder." % MARKER
 				return plan
 			owned[item["path"]] = item["sha256"]
@@ -268,22 +297,30 @@ static func _plan_update(root: String, files: Dictionary) -> Dictionary:
 	var foreign: Array[String] = []
 	for path: String in owned.keys() + files.keys():
 		var target := root.path_join(path)
-		if dir.is_link(target) or dir.is_link(target.get_base_dir()) and target.get_base_dir() != root:
-			plan["error"] = "The output contains a symbolic link: %s. Export to an empty folder." % path
-			return plan
+		var parent := path
+		while not parent.is_empty(): # The file and every folder above it, up to the output folder.
+			if dir.is_link(root.path_join(parent)):
+				plan["error"] = "The output contains a symbolic link: %s. Export to an empty folder." % parent
+				return plan
+			parent = parent.get_base_dir()
 		if dir.dir_exists(target):
 			plan["error"] = "A folder is in the way of an exported file: %s" % path
 			return plan
 		if path == PROJECT_CONFIG or not FileAccess.file_exists(target) or path in modified:
 			continue
 		if not owned.has(path):
-			foreign.append(path)
+			# After renaming Score.ts to score.ts, a case-insensitive disk finds the old file, which is then in `removed`.
+			var renamed := _find_other_case(owned.keys(), path)
+			if renamed.is_empty() or files.has(renamed) or path.get_file() in DirAccess.get_files_at(target.get_base_dir()):
+				foreign.append(path)
 		elif FileAccess.get_sha256(target) != owned[path]:
 			modified.append(path)
 		elif not files.has(path):
 			removed.append(path)
 	if not modified.is_empty():
 		plan["error"] = "These exported files were edited, or a previous export was interrupted: %s. Move your edits elsewhere and delete these files, then export again." % ", ".join(PackedStringArray(modified))
+		if modified.any(func(path: String) -> bool: return path.begins_with("game/")):
+			plan["error"] += " Edit game code in the game folder of the Godot project."
 		return plan
 	if not foreign.is_empty():
 		plan["error"] = "These files are not from this exporter and would be overwritten: %s" % ", ".join(PackedStringArray(foreign))
@@ -298,7 +335,14 @@ static func _plan_update(root: String, files: Dictionary) -> Dictionary:
 		plan["keep_config"] = true
 	return plan
 
-static func _is_safe_path(path: Variant) -> bool:
+## The path in `paths` that differs from `path` only in upper and lower case, or an empty string.
+static func _find_other_case(paths: Array, path: String) -> String:
+	for other: String in paths:
+		if other != path and other.to_lower() == path.to_lower():
+			return other
+	return ""
+
+static func is_safe_path(path: Variant) -> bool:
 	var pattern := RegEx.create_from_string("^[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*$")
 	return path is String and pattern.search(path) != null
 

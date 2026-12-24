@@ -76,6 +76,10 @@ for (const f of fixtureFiles) {
   await mkdir(dirname(path), { recursive: true }); await writeFile(path, f.bytes);
 }
 await bundleRuntime(join(stage,"game.js"), mode);
+if (mode === "robot") {
+  await mkdir(join(stage, "game"));
+  await copyFile(join(root,"template/game/main.js"),join(stage,"game/main.js"));
+}
 const all = [];
 async function collect(directory) {
   for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a,b)=>a.name.localeCompare(b.name))) {

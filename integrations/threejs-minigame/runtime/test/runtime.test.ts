@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decodeUtf8, installAbortController, installTextDecoder, inspectGLB, parseManifest, parseScene, verifyManifestScene, localPath } from "../src/contract";
 import { createTapRecognizer, createWechatHost, ndc } from "../src/platform-wechat";
-import { findByLiteId, loadLiteScene } from "../src/model";
+import { loadLiteScene } from "../src/model";
 import { fixture } from "./fixture.mjs";
 import projectConfig from "../template/project.config.json";
 import gameConfig from "../template/game.json";
+const byId = (app: any, id: string) => app.nodes.get(app.spec.nodes.find((n: any) => n.id === id).path);
 const arrayBuffer = (b: Uint8Array) => Uint8Array.from(b).buffer;
 test("UTF-8 fallback handles Chinese/emoji and refuses invalid bytes", () => {
   const str="robot/点头🤖";
@@ -23,11 +24,14 @@ test("scene/manifest contract rejects unsupported schema, path traversal, duplic
   assert.throws(()=>parseScene({...spec,runtimeVersion:"unknown"}));
   assert.throws(()=>parseScene({...spec,models:[...spec.models,...spec.models]}));
   assert.throws(()=>parseScene({...spec,script:"bad.js"}));
-  assert.throws(()=>parseScene({...spec,schemaVersion:1}),/export again/);
+  assert.throws(()=>parseScene({...spec,schemaVersion:2}),/export again/);
   assert.throws(()=>parseScene({...spec,clips:[{...spec.clips[0],loop:"forever"}]}));
   assert.throws(()=>parseScene({...spec,background:[0,0,2]}));
   assert.throws(()=>parseScene({...spec,interactions:[{...spec.interactions[0],action:{type:"playClip",clip:"other"}}]}));
   assert.throws(()=>parseScene({...spec,clips:[{...spec.clips[0],autoplay:true},{...spec.clips[0],id:"b",name:"B",autoplay:true}]}),/autoplay/);
+  assert.throws(()=>parseScene({...spec,nodes:[...spec.nodes,{id:"other",path:"Robot",visible:true}]}),/node paths/);
+  assert.throws(()=>parseScene({...spec,nodes:spec.nodes.slice(0,1)}),/camera node missing/);
+  assert.throws(()=>parseScene({...spec,nodes:spec.nodes.slice(1)}),/interaction target missing/);
   parseScene({...spec,clips:[],interactions:[]}); // a scene to look at is valid
   assert.throws(()=>verifyManifestScene({...manifest,files:manifest.files.slice(0,1)},parseScene(spec)));
 });
@@ -84,12 +88,12 @@ test("real GLTFLoader parses synthetic GLB, raycast plays Nod and mixer changes 
   const {map}=fixture();
   const scene=await loadLiteScene(async path=>arrayBuffer(map[path]));
   try {
-    const robot=findByLiteId(scene.scene,"robot");
+    const robot=byId(scene,"robot");
     assert.equal(robot.name,"Left_Arm01"); // three.js renamed it; lite_id still finds it
     assert.equal(scene.tap(2,2),null);
-    assert.equal(scene.tap(0,0),"nod");scene.update(0.5);
+    assert.equal(scene.tap(0,0),"nod");scene.animator.update(0.5);
     assert.ok(robot.position.y>0.1 && robot.position.y<0.2);
-    assert.equal(scene.actions.get("nod").isRunning(),true);
+    assert.equal(scene.animator.actions.get("nod").isRunning(),true);
   } finally {scene.dispose();}
   assert.equal(scene.scene.children.length,0);
 });
@@ -115,13 +119,13 @@ test("GLB loads on a host without AbortController (WeChat Mini Game)", async () 
 });
 const twoClips = (loop: string, autoplay: boolean) => fixture((gltf: any, spec: any) => {
   gltf.animations.push({ ...gltf.animations[0], name: "Idle" });
-  spec.clips.push({ id: "idle", model: "main", name: "Idle", player: "p", loop, autoplay });
+  spec.clips.push({ id: "idle", model: "main", name: "Idle", player: "p", loop, autoplay, source: "Idle", playerPath: "AnimationPlayer" });
 });
 const load = ({ map }: any) => loadLiteScene(async path => arrayBuffer(map[path]));
 test("loop modes match Godot, and a finished clip keeps its last pose", async () => {
   const y = async (loop: string, seconds: number) => {
     const scene = await load(twoClips(loop, true));
-    try { scene.update(seconds); return findByLiteId(scene.scene, "robot").position.y; } finally { scene.dispose(); }
+    try { scene.animator.update(seconds); return byId(scene, "robot").position.y; } finally { scene.dispose(); }
   };
   const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, a + " != " + b);
   near(await y("none", 1.25), 0.3); near(await y("linear", 1.25), 0.075); near(await y("pingpong", 1.25), 0.225);
@@ -129,16 +133,16 @@ test("loop modes match Godot, and a finished clip keeps its last pose", async ()
 test("one animation at a time per player; other players keep going", async () => {
   const scene = await load(twoClips("linear", true));
   try {
-    assert.ok(scene.actions.get("idle").isRunning());
+    assert.ok(scene.animator.actions.get("idle").isRunning());
     scene.tap(0, 0);
-    assert.ok(scene.actions.get("nod").isRunning() && !scene.actions.get("idle").isRunning());
+    assert.ok(scene.animator.actions.get("nod").isRunning() && !scene.animator.actions.get("idle").isRunning());
   } finally { scene.dispose(); }
   const data = twoClips("linear", true);
   const spec = JSON.parse(data.map["scene.json"].toString()); spec.clips[1].player = "other";
   const bytes = Buffer.from(JSON.stringify(spec)), manifest = JSON.parse(data.map["manifest.json"].toString());
   manifest.files.find((f: any) => f.path === "scene.json").bytes = bytes.length;
   const both = await load({ map: { ...data.map, "scene.json": bytes, "manifest.json": Buffer.from(JSON.stringify(manifest)) } });
-  try { both.tap(0, 0); assert.ok(both.actions.get("nod").isRunning() && both.actions.get("idle").isRunning()); } finally { both.dispose(); }
+  try { both.tap(0, 0); assert.ok(both.animator.actions.get("nod").isRunning() && both.animator.actions.get("idle").isRunning()); } finally { both.dispose(); }
 });
 test("an object in front blocks the tap target behind it", async () => {
   const scene = await load(fixture((gltf: any) => {
@@ -147,6 +151,6 @@ test("an object in front blocks the tap target behind it", async () => {
   try { assert.equal(scene.tap(0, 0), null); } finally { scene.dispose(); }
 });
 test("a missing or repeated lite_id is an error", async () => {
-  await assert.rejects(load(fixture((gltf: any) => { delete gltf.nodes[0].extras; })), /lite_id robot; found 0/);
-  await assert.rejects(load(fixture((gltf: any) => { gltf.nodes[1].extras.lite_id = "robot"; })), /lite_id/);
+  await assert.rejects(load(fixture((gltf: any) => { delete gltf.nodes[0].extras; })), /no node with lite_id robot/);
+  await assert.rejects(load(fixture((gltf: any) => { gltf.nodes[1].extras.lite_id = "robot"; })), /several nodes with lite_id robot/);
 });

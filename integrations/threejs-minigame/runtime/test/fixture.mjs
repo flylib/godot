@@ -16,8 +16,8 @@ export function fixture(edit = (_gltf, _spec) => {}) {
     buffers:[{byteLength:blob.length}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:8},{buffer:0,byteOffset:44,byteLength:24}],
     accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3",min:[-1,-1,0],max:[1,1,0]},{bufferView:1,componentType:5126,count:2,type:"SCALAR",min:[0],max:[1]},{bufferView:2,componentType:5126,count:2,type:"VEC3"}]
   };
-  const spec = {schemaVersion:2,runtimeVersion:"0.2.0",entryScene:"main",models:[{id:"main",file:"assets/main.glb"}],camera:{model:"main",node:"cam"},background:[0.01,0.02,0.04],ambientLight:{color:[1,1,1],intensity:0.7},
-    clips:[{id:"nod",model:"main",name:"Nod",player:"p",loop:"none",autoplay:false}],interactions:[{event:"tap",target:"robot",action:{type:"playClip",clip:"nod"}}]};
+  const spec = {schemaVersion:3,runtimeVersion:"0.3.0",entryScene:"main",models:[{id:"main",file:"assets/main.glb"}],nodes:[{id:"robot",path:"Robot",visible:true},{id:"cam",path:"Cam",visible:true}],camera:{model:"main",node:"cam"},background:[0.01,0.02,0.04],ambientLight:{color:[1,1,1],intensity:0.7},
+    clips:[{id:"nod",model:"main",name:"Nod",player:"p",loop:"none",autoplay:false,source:"Nod",playerPath:"AnimationPlayer"}],interactions:[{event:"tap",target:"robot",action:{type:"playClip",clip:"nod"}}]};
   edit(gltf, spec);
   const json = Buffer.from(JSON.stringify(gltf)), jsonPadded=Buffer.concat([json,Buffer.alloc((4-json.length%4)%4,32)]);
   const header=Buffer.alloc(12), j=Buffer.alloc(8), b=Buffer.alloc(8);

@@ -16,16 +16,28 @@ import zipfile
 
 NOD = "clip_AnimationPlayer_Nod"
 EXPECTED = {
-    "schemaVersion": 2, "runtimeVersion": "0.2.0", "entryScene": "main",
+    "schemaVersion": 3, "runtimeVersion": "0.3.0", "entryScene": "main",
     "models": [{"id": "main", "file": "assets/main.glb"}],
+    "nodes": [
+        {"id": "node_Scene", "path": ".", "visible": True},
+        {"id": "robot", "path": "Robot", "visible": True},
+        {"id": "node_Robot_Body", "path": "Robot/Body", "visible": True},
+        {"id": "node_Robot_Head", "path": "Robot/Head", "visible": True},
+        {"id": "node_Robot_Head_HeadBox", "path": "Robot/Head/HeadBox", "visible": True},
+        {"id": "node_Robot_Head_EyeLeft", "path": "Robot/Head/EyeLeft", "visible": True},
+        {"id": "node_Robot_Head_EyeRight", "path": "Robot/Head/EyeRight", "visible": True},
+        {"id": "node_Cam", "path": "Cam", "visible": True},
+        {"id": "node_KeyLight", "path": "KeyLight", "visible": True},
+    ],
     "camera": {"model": "main", "node": "node_Cam"},
-    "clips": [{"id": NOD, "model": "main", "name": NOD, "player": "player_AnimationPlayer", "loop": "none", "autoplay": False}],
+    "clips": [{"id": NOD, "model": "main", "name": NOD, "player": "player_AnimationPlayer", "loop": "none", "autoplay": False,
+               "source": "Nod", "playerPath": "AnimationPlayer"}],
     "interactions": [{"event": "tap", "target": "robot", "action": {"type": "playClip", "clip": NOD}}],
 }
 
 
 CONTENT = {"scene.json", "manifest.json", "assets/main.glb"}
-RUNTIME = {"game.js", "game.json", "project.config.json", "THREE-LICENSE.txt"}
+RUNTIME = {"game.js", "game/main.js", "game.json", "project.config.json", "THREE-LICENSE.txt"}
 MARKER = ".wechat-lite.json"
 
 
@@ -44,7 +56,7 @@ def inspect_zip(path, robot_x=0.0):
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
         require(len(names) == len(set(names)), "duplicate ZIP entry")
-        require(set(names) - {"assets/"} == CONTENT | RUNTIME | {MARKER}, "unexpected ZIP entries")
+        require(set(names) - {"assets/", "game/"} == CONTENT | RUNTIME | {MARKER}, "unexpected ZIP entries")
         scene = json.loads(z.read("scene.json"))
         ambient, background = scene.pop("ambientLight"), scene.pop("background")
         require(scene == EXPECTED, f"scene contract differs: {scene}")
@@ -498,7 +510,7 @@ def test_showcase(editor, demo, tmp, artifact=None):
     out = tmp / "showcase"
     out.mkdir()
     log = run(editor, project, env, "showcase: export", ["--export-release", "WeChat Lite M0", str(out / "x.json")], True)
-    require("Secret: hidden, not exported" in log, "no warning about the hidden node")
+    require("Secret: hidden. It is exported, but stays hidden until game code shows it" in log, "no warning about the hidden node")
 
     scene = json.loads((out / "scene.json").read_text())
     doc = parse_glb((out / "assets/main.glb").read_bytes())
@@ -511,7 +523,14 @@ def test_showcase(editor, demo, tmp, artifact=None):
     require({a["name"] for a in doc["animations"]} == set(clips), "GLB animations differ from scene.json")
     require(len(doc["skins"]) == 2 and sum("skin" in n for n in doc["nodes"]) == 2, "skins lost")
     require(sorted(l["type"] for l in doc["extensions"]["KHR_lights_punctual"]["lights"]) == ["directional", "point", "spot"], "lights differ")
-    require(not any("Secret" in n.get("name", "") for n in doc["nodes"]), "hidden node exported")
+    ids = [n["extras"]["lite_id"] for n in doc["nodes"] if "lite_id" in n.get("extras", {})]
+    require(sorted(ids) == sorted(n["id"] for n in scene["nodes"]), "scene.json and the GLB list different nodes")
+    paths = {n["path"]: n["visible"] for n in scene["nodes"]}
+    require([p for p, visible in paths.items() if not visible] == ["Secret"], f"visibility differs: {paths}")
+    require({"BotLeft/Skeleton3D/Body", "BotRight/Skeleton3D/head/Hat", "升降台/Lift"} <= set(paths) and "BotLeft/Skeleton3D" not in paths, f"paths differ: {paths}")
+    require("KHR_node_visibility" not in doc["extensionsUsed"], "unexpected visibility extension")
+    bounce = next(c for c in scene["clips"] if c["id"] == "clip_Props_extra_bounce")
+    require((bounce["source"], bounce["playerPath"]) == ("extra/bounce", "Props"), f"clip source differs: {bounce}")
     modes = sorted((m["alphaMode"], m.get("doubleSided", False)) for m in doc["materials"] if m.get("alphaMode", "OPAQUE") != "OPAQUE")
     require(modes == [("BLEND", False), ("MASK", True)], f"transparency differs: {modes}")
     # Linear light emitted by the ball, and the gray of a mesh without material, as the Compatibility renderer computes them.
@@ -527,6 +546,219 @@ def test_showcase(editor, demo, tmp, artifact=None):
     if artifact:
         shutil.copytree(out, artifact)
         shutil.copy(poses, f"{artifact}.poses.json")
+
+
+def test_hidden(editor, demo, tmp):
+    """What is hidden in Godot is exported and marked, wherever it is in the tree."""
+    project, env = make_project(demo, tmp)
+    entry = project / "scenes/robot.tscn"
+    scene = """[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/wechat_lite/lite_interaction.gd" id="1"]
+
+[sub_resource type="BoxMesh" id="box"]
+
+[sub_resource type="Animation" id="move"]
+length = 1.0
+tracks/0/type = "position_3d"
+tracks/0/path = NodePath("Group/Child")
+tracks/0/interp = 1
+tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 1, 1, 0, 1, 0)
+
+[sub_resource type="AnimationLibrary" id="library"]
+_data = {&"move": SubResource("move")}
+
+[node name="Root" type="Node3D"]
+
+[node name="Cam" type="Camera3D" parent="."]
+
+[node name="Seen" type="MeshInstance3D" parent="."]
+mesh = SubResource("box")
+
+[node name="Group" type="Node3D" parent="."]
+visible = false
+
+[node name="Child" type="MeshInstance3D" parent="Group"]
+mesh = SubResource("box")
+
+[node name="Tap" type="Node" parent="Group"]
+script = ExtResource("1")
+clip = &"move"
+
+[node name="SpareCam" type="Camera3D" parent="Group"]
+current = true
+
+[node name="Skeleton" type="Skeleton3D" parent="."]
+visible = false
+bones/0/name = "bone"
+bones/0/parent = -1
+bones/0/rest = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+bones/0/enabled = true
+bones/0/position = Vector3(0, 0, 0)
+bones/0/rotation = Quaternion(0, 0, 0, 1)
+bones/0/scale = Vector3(1, 1, 1)
+
+[node name="Slot" type="BoneAttachment3D" parent="Skeleton"]
+bone_name = "bone"
+bone_idx = 0
+
+[node name="Hat" type="MeshInstance3D" parent="Skeleton/Slot"]
+mesh = SubResource("box")
+
+[node name="Brim" type="MeshInstance3D" parent="Skeleton/Slot/Hat"]
+mesh = SubResource("box")
+
+[node name="Player" type="AnimationPlayer" parent="."]
+libraries = {&"": SubResource("library")}
+"""
+    entry.write_text(scene)
+    out = tmp / "hidden.zip"
+    log = run(editor, project, env, "hidden: export", ["--export-release", "WeChat Lite M0", str(out)], True)
+    require("Group: hidden. It is exported" in log and "Skeleton: hidden. It is exported" in log and "Hat: hidden" not in log, "warnings differ")
+    with zipfile.ZipFile(out) as z:
+        result = json.loads(z.read("scene.json"))
+    require({n["path"]: n["visible"] for n in result["nodes"]} == {".": True, "Cam": True, "Seen": True, "Group": False, "Group/Child": True,
+            "Group/SpareCam": True, "Skeleton/Slot/Hat": False, "Skeleton/Slot/Hat/Brim": True}, f"visibility differs: {result['nodes']}")
+    require(result["camera"]["node"] == "node_Cam", "a hidden camera was chosen")
+    require(len(result["interactions"]) == 1 and [c["source"] for c in result["clips"]] == ["move"], "a hidden tap target or its animation was dropped")
+    entry.write_text(scene.replace('[node name="Child" type="MeshInstance3D" parent="Group"]', '[node name="Child" type="CSGBox3D" parent="Group"]').replace('mesh = SubResource("box")\n\n[node name="Tap"', '\n[node name="Tap"'))
+    run(editor, project, env, "hidden: unsupported content is still refused", ["--export-release", "WeChat Lite M0", str(tmp / "x.zip")], False, "Group/Child: node type CSGBox3D is not supported")
+
+
+def write(root, files):
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+def plugins(root):
+    return json.loads((root / "project.config.json").read_text())["setting"].get("useCompilerPlugins")
+
+
+def code_in(root):
+    return {n[5:]: data[0].decode() for n, data in snapshot(root).items() if n.startswith("game/")}
+
+
+def test_code(editor, demo, tmp):
+    """Game code in game/ goes into the exported project, and updates are careful there."""
+    project, env = make_project(demo, tmp)
+    export, refused = folder_helpers(editor, project, env)
+    game = project / "game"
+
+    # A folder that only happens to have this name.
+    write(game, {"level.json": "{}", "player.gd": "extends Node\n", "node_modules/x/readme.md": ""})
+    out = tmp / "code"
+    out.mkdir()
+    log = export("folder without code", out / "x.json")
+    placeholder = (project / "addons/wechat_lite/template/game/main.js").read_text()
+    require(code_in(out) == {"main.js": placeholder} and plugins(out) is None and "level.json" not in log, "a folder without code changed the export")
+
+    # Files as the user writes them, from the first export without code to TypeScript.
+    code = {"main.ts": 'import { Score } from "./rules/Score";\nexport default () => { new Score(); };\n// 中文', "rules/Score.ts": "export class Score {}\n", "old.js": "module.exports = 1;\n"}
+    write(game, {**code, "types/lite.d.ts": "export {};\n", "tsconfig.json": "{}", ".hidden/x.ts": "", "Notes.md": "", "types/x.d.ts": ""})
+    before = snapshot(out)
+    log = export("TypeScript", out / "x.json")
+    require(code_in(out) == code, f"code differs: {code_in(out)}")
+    require(plugins(out) == ["typescript"], "TypeScript is not enabled in an existing project")
+    require("game/level.json: not exported" in log and "game/node_modules: not exported" in log and "tsconfig" not in log, f"warnings differ:\n{log}")
+    after = snapshot(out)
+    require({n for n in before.keys() | after.keys() if before.get(n) != after.get(n)} == {f"game/{n}" for n in [*code, "main.js"]} | {"project.config.json", MARKER}, "unrelated files changed")
+    archive = tmp / "code.zip"
+    export("ZIP with code", archive)
+    with zipfile.ZipFile(archive) as z:
+        require({n[5:]: z.read(n).decode() for n in z.namelist() if n.startswith("game/") and not n.endswith("/")} == code, "code in the ZIP differs")
+        require(json.loads(z.read("project.config.json"))["setting"]["useCompilerPlugins"] == ["typescript"], "TypeScript is not enabled in the ZIP")
+
+    # Other compiler plugins and the formatting stay; a private file that wins is reported, not changed.
+    text = '{"compileType":"game",\t"setting": {"es6": true, "useCompilerPlugins" : ["sass"], "x": {"useCompilerPlugins": false}}, "n": 2.50}'
+    (out / "project.config.json").write_text(text)
+    private = '{"setting": {"useCompilerPlugins": false}}'
+    (out / "project.private.config.json").write_text(private)
+    log = export("existing compiler settings", out / "x.json")
+    changed = (out / "project.config.json").read_text()
+    require(changed == text.replace('["sass"]', '["sass","typescript"]'), f"unexpected edit: {changed}")
+    require("project.private.config.json turns off TypeScript" in log and (out / "project.private.config.json").read_text() == private, "private config not handled")
+    (out / "project.private.config.json").unlink()
+    for config in ['{"compileType":"game"}', '{"compileType":"game","setting":{}}', '{"compileType":"game","setting":{"useCompilerPlugins":false}}']:
+        (out / "project.config.json").write_text(config)
+        export("compiler settings in " + config, out / "x.json")
+        require(plugins(out) == ["typescript"], f"TypeScript not enabled in {config}")
+    before = snapshot(out)
+    export("unchanged code", out / "x.json")
+    require(snapshot(out) == before, "unchanged code rewrote files")
+
+    # Renaming only the case matters: macOS and Windows find the old file under the new name.
+    (game / "rules/Score.ts").rename(game / "rules/tmp")
+    (game / "rules/tmp").rename(game / "rules/score.ts")
+    (game / "old.js").unlink()
+    export("renamed and removed code", out / "x.json")
+    require(set(code_in(out)) == {"main.ts", "rules/score.ts"} and code_in(out)["rules/score.ts"] == code["rules/Score.ts"], f"code differs: {set(code_in(out))}")
+
+    edited = code["main.ts"] + "\n// edited in DevTools"
+    (out / "game/main.ts").write_text(edited)
+    refused("code edited in the exported project", out, ["were edited, or a previous export was interrupted: game/main.ts", "Edit game code in the game folder of the Godot project"])
+    (out / "game/main.ts").write_text(code["main.ts"])
+    write(out, {"game/extra.ts": "// mine"})
+    write(game, {"extra.ts": "// new"})
+    refused("file of the user in the way", out, "are not from this exporter and would be overwritten: game/extra.ts")
+    (out / "game/extra.ts").unlink()
+    (out / "game/rules").rename(tmp / "moved")
+    (out / "game/rules").symlink_to(tmp / "moved")
+    write(game, {"rules/deep/x.ts": ""})
+    refused("linked folder in the output", out, "contains a symbolic link: game/rules")
+
+
+def test_code_checks(editor, demo, tmp, artifact=None):
+    """Code that cannot work is refused, and the first files of a project are created with care."""
+    project, env = make_project(demo, tmp)
+    export, refused = folder_helpers(editor, project, env)
+    game = project / "game"
+
+    # Everything wrong with the code is reported at once, together with the scene.
+    write(game, {"start.ts": "", "score.ts": "", "score.js": "", "分数.ts": "", "my file.js": "", "Upper.TS": ""})
+    (game / "linked.ts").symlink_to(project / "project.godot")
+    (game / "folder").symlink_to(project / "scenes")
+    robot = project / "scenes/robot.tscn"
+    scene = robot.read_text()
+    robot.write_text(scene + '\n[node name="Panel" type="Control" parent="."]\n')
+    empty = tmp / "empty"
+    empty.mkdir()
+    refused("every problem at once", empty, ["Panel: node type Control", "game: there is code, but no main.ts or main.js", "game/score.ts: there is also a score.js",
+            "game/分数.ts: use only letters", "game/my file.js: use only letters", "game/linked.ts: symbolic links", "game/folder: symbolic links"])
+    robot.write_text(scene)
+    shutil.rmtree(game)
+    write(game, {"main.js": "export default () => {};\n", "Upper.TS": ""})
+    js = tmp / "js"
+    js.mkdir()
+    log = export("JavaScript", js / "x.json")
+    require(set(code_in(js)) == {"main.js"} and plugins(js) is None and "game/Upper.TS: not exported" in log, "JavaScript export differs")
+    write(game, {"big.js": "//" + "x" * (4 << 20)})
+    refused("code counts towards the size", js, "Package > Max Size allows 4.00 MiB")
+
+    # The menu item adds only what is missing.
+    create = ["--script", str(project / "tests/fixtures/create_code.gd")]
+    starter = project / "addons/wechat_lite/game_template"
+    names = ["main.ts", "tsconfig.json", "types/lite.d.ts"]
+    shutil.rmtree(game)
+    run(editor, project, env, "code: menu creates the first files", create, True)
+    require({n: d[0] for n, d in snapshot(game).items()} == {n: (starter / n).read_bytes() for n in names}, "first files differ")
+    first_line = (starter / names[2]).read_text().split("\n")[0]
+    write(game, {"main.ts": "// mine", "tsconfig.json": "{}", names[2]: first_line + "\n// from an older version"})
+    run(editor, project, env, "code: menu updates only the types", create, True)
+    require((game / "main.ts").read_text() == "// mine" and (game / "tsconfig.json").read_text() == "{}" and (game / names[2]).read_bytes() == (starter / names[2]).read_bytes(), "wrong files replaced")
+    write(game, {names[2]: "// mine"})
+    (game / "main.ts").rename(game / "main.js")
+    run(editor, project, env, "code: menu keeps the user's files", create, True)
+    require((game / names[2]).read_text() == "// mine" and not (game / "main.ts").exists(), "the user's files were replaced")
+
+    # What a new project starts with: the same scene, and the code embedded by threejs_template_builder.py.
+    shutil.rmtree(game)
+    write(game, {"main.ts": (demo.parents[0] / "new_main.ts").read_text()})
+    new = tmp / "new"
+    new.mkdir()
+    export("code of a new project", new / "x.json")
+    if artifact:
+        shutil.copytree(new, artifact)
 
 
 def test_content(editor, demo, tmp, artifact=None):
@@ -580,6 +812,7 @@ def main():
     parser.add_argument("--artifact", type=Path, help="Optional copy of the ZIP to nonexistent output file")
     parser.add_argument("--project-artifact", type=Path, help="Optional copy of the project folder to nonexistent path")
     parser.add_argument("--showcase-artifact", type=Path, help="Optional copy of the showcase project, for runtime/scripts/test-real.mjs")
+    parser.add_argument("--code-artifact", type=Path, help="Optional copy of the project of a new Three.js project, with its game code")
     parser.add_argument("--only", help="Run only the group with this name, e.g. editor")
     args = parser.parse_args()
     editor = args.godot.resolve()
@@ -591,6 +824,7 @@ def main():
         clean = tmp / "clean"
         shutil.copytree(demo, clean, ignore=shutil.ignore_patterns(".godot"))
         base, env = make_project(clean, tmp / "base")
+        shutil.copy(demo.parent / "project_template/game/main.ts", tmp / "base/new_main.ts")
         run(editor, base, env, "fresh import / plugin", ["--editor", "--import"], True)
         # Each group edits its own copy of the imported project, so they can run side by side.
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -602,6 +836,9 @@ def main():
                 "folder_refusals": (test_folder_refusals,),
                 "settings": (test_settings,),
                 "editor": (test_editor,),
+                "hidden": (test_hidden,),
+                "code": (test_code,),
+                "code_checks": (test_code_checks, args.code_artifact and args.code_artifact.expanduser()),
                 "showcase": (test_showcase, args.showcase_artifact and args.showcase_artifact.expanduser()),
             }
             require(not args.only or args.only in groups, f"--only must be one of {', '.join(groups)}")

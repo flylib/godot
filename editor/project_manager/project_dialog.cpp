@@ -378,7 +378,8 @@ void ProjectDialog::_renderer_selected() {
 				String::utf8("\n•  ") + TTR("Runs on Three.js without the Godot engine.") +
 				String::utf8("\n•  ") + TTR("Exports WeChat mini game projects.") +
 				String::utf8("\n•  ") + TTR("Models, skeletal animation, lights, tap to animate.") +
-				String::utf8("\n•  ") + TTR("No textures, shadows, 2D, UI, sound or scripts yet.") +
+				String::utf8("\n•  ") + TTR("Game logic is written in TypeScript.") +
+				String::utf8("\n•  ") + TTR("No textures, shadows, 2D, UI or sound yet.") +
 				String::utf8("\n•  ") + TTR("Previewed with the Compatibility renderer.") +
 				String::utf8("\n•  ") + TTR("Experimental, not yet tested on real devices."));
 	} else {

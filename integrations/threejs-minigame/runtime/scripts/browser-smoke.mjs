@@ -7,9 +7,11 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { build } from "esbuild";
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 const name=process.argv[2]??"robot-lights";
 const imageAt=process.argv.indexOf("--image"); // Save the first frame of the scene as PNG.
+const gameAt=process.argv.indexOf("--game"); // Run the game code in this folder instead of the project's own.
 const image=imageAt>0?resolve(process.argv[imageAt+1]):null;
 // Exported projects open in the orientation chosen in the preset.
 const gameConfig=/[\\/]/.test(name)?JSON.parse(await readFile(join(resolve(name),"game.json"),"utf8")):null;
@@ -27,7 +29,10 @@ const temp=await mkdtemp(join(root,"dist",".chrome-smoke-"));
 const profile=join(temp,"profile"); await mkdir(profile);
 const data={};
 for(const f of info.files) if(f.path==="scene.json" || f.path==="manifest.json" || f.path.startsWith("assets/")) data[f.path]=(await readFile(join(project,f.path))).toString("base64");
-const bundle=(await readFile(join(project,"game.js"),"utf8")).replace(/<\/script/gi,"<\\/script");
+// Stands in for the module loader of WeChat, which runs a module once: game.js requires game/main.js, which DevTools compiles from JS or TS.
+const gameBuild=info.mode!=="robot"?null:await build({entryPoints:[join(gameAt>0?resolve(process.argv[gameAt+1]):join(project,"game"),"main")],bundle:true,format:"cjs",write:false,logLevel:"error"});
+const gameModule=gameBuild?"let loadedGame;function require(id){if(id!=='./game/main.js')throw Error('unexpected require '+id);if(loadedGame)return loadedGame.exports;const module=loadedGame={exports:{}};(function(module,exports){"+gameBuild.outputFiles[0].text+"\n})(module,module.exports);return module.exports}\n":"";
+const bundle=(gameModule+await readFile(join(project,"game.js"),"utf8")).replace(/<\/script/gi,"<\\/script");
 const shim = `
 // Chromium has these but WeChat Mini Game may not (AbortController confirmed missing in DevTools, lib 3.18.3).
 for(const name of ["AbortController","AbortSignal","TextDecoder"]) delete window[name];
@@ -101,7 +106,7 @@ const validate = `
  if(!s.drawCalls || !readback || readback.count<20) throw Error("no visible model pixel: "+JSON.stringify(readback));
  const pixels=readback, firstFrame=png;
  if(mode==="texture" && (!s.textureSize || s.textureSize[0]!==2 || s.textureSize[1]!==2))throw Error("PNG size mismatch");
- if(mode==="robot" && CLIPS.length){
+ if(mode==="robot" && CLIPS.length && !${gameAt>0}){
    const [x0,y0,x1,y1]=pixels.bounds;
    const points=[];
    for(const u of [0.5,0.3,0.7,0.1,0.9])for(const v of [0.5,0.3,0.7,0.1,0.9])points.push([x0+(x1-x0)*u,y0+(y1-y0)*v]);
@@ -115,6 +120,10 @@ const validate = `
    if(readback.checksum===pixels.checksum)throw Error("tap animation did not change rendered pixels");
    s.tapFrameChecksum=readback.checksum;
  }
+ // Game code made for this check drives itself through these.
+ if(window.__GAME_CHECK__)s.game=await window.__GAME_CHECK__({emit,nap,state:s});
+ else if(${gameAt>0})throw Error("the game code did not set __GAME_CHECK__");
+ if(s.error)throw Error("runtime error: "+s.error);
  await nap(150);
  const beforeHide=s.frames;emit("Hide",{});await nap(100);
  if(s.frames!==beforeHide)throw Error("hide failed to pause frame loop");
@@ -129,7 +138,7 @@ const validate = `
 `;
 const html='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; img-src data:; style-src \'unsafe-inline\'"><canvas id="surface"></canvas><pre id="result">pending</pre><script>'+shim+'</script><script>'+bundle+'</script><script>'+validate+'</script>';
 const page=join(temp,"smoke.html");await writeFile(page,html);
-const run=spawnSync(chrome,["--headless=new","--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-component-update","--disable-sync","--disable-extensions","--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader","--user-data-dir="+profile,"--window-size="+size.join(","),"--virtual-time-budget=4000","--dump-dom",pathToFileURL(page).href],{encoding:"utf8",timeout:40000,maxBuffer:16*1024*1024});
+const run=spawnSync(chrome,["--headless=new","--no-first-run","--no-default-browser-check","--disable-background-networking","--disable-component-update","--disable-sync","--disable-extensions","--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader","--user-data-dir="+profile,"--window-size="+size.join(","),"--virtual-time-budget="+(gameAt>0?20000:4000),"--dump-dom",pathToFileURL(page).href],{encoding:"utf8",timeout:40000,maxBuffer:16*1024*1024});
 let result;
 try {
  const match=run.stdout?.match(/<pre id="result">([^<]+)<\/pre>/);

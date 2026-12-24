@@ -1,145 +1,500 @@
 @tool
 extends RefCounted
-## Strict M0 validation. This is not a generic scene importer or sandbox.
+## Checks a saved scene and prepares an off-tree copy for glTF export.
+## Everything glTF or the runtime would silently drop or change is either corrected on the copy or reported.
+## This is a compatibility check, not a sandbox: only export projects you trust.
 
-const NODE_TYPES := ["Node3D", "MeshInstance3D", "Camera3D", "DirectionalLight3D", "AnimationPlayer"]
-const RESOURCE_PROPERTIES := {
-	"StandardMaterial3D": ["resource_name", "albedo_color", "metallic", "roughness"],
-	"BoxMesh": ["resource_name", "material", "size"],
-	"Animation": ["resource_name", "length", "loop_mode", "step"],
-	"AnimationLibrary": ["resource_name", "_data"],
-}
-const TRANSFORM_PROPERTIES := ["transform", "position", "rotation", "rotation_degrees", "scale"]
-const NODE_PROPERTIES := {
-	"Node3D": ["metadata/extras"],
-	"MeshInstance3D": ["mesh"],
-	"Camera3D": ["current", "fov", "near", "far", "projection"],
-	"DirectionalLight3D": ["light_color", "light_energy"],
-	"AnimationPlayer": ["libraries", "root_node", "autoplay"],
-}
+const INTERACTION_SCRIPT := "res://addons/wechat_lite/lite_interaction.gd"
+const NODE_TYPES := ["Node3D", "MeshInstance3D", "Skeleton3D", "BoneAttachment3D", "Camera3D", "DirectionalLight3D", "OmniLight3D", "SpotLight3D", "AnimationPlayer", "WorldEnvironment"]
+const MESH_TYPES := ["ArrayMesh", "BoxMesh", "SphereMesh", "CapsuleMesh", "CylinderMesh", "PlaneMesh", "QuadMesh", "PrismMesh", "TorusMesh"]
+const MATERIAL_PROPERTIES := ["resource_local_to_scene", "resource_path", "resource_name", "resource_scene_unique_id", "script", "albedo_color", "metallic", "roughness", "emission", "emission_enabled", "emission_energy_multiplier", "transparency", "alpha_scissor_threshold", "cull_mode", "shading_mode", "vertex_color_use_as_albedo"]
+## Without textures or shadows these change nothing visible.
+const MATERIAL_IGNORED := ["texture_", "uv1_", "uv2_", "depth_draw_mode", "disable_receive_shadows", "emission_operator", "emission_on_uv2", "metallic_texture_channel", "roughness_texture_channel"]
+## Values that only matter while "<feature>_enabled" is on; the switch itself is still checked.
+const MATERIAL_FEATURES := ["clearcoat", "rim", "anisotropy", "ao", "heightmap", "subsurf_scatter", "backlight", "refraction", "detail", "normal", "bent_normal", "proximity_fade", "distance_fade", "stencil", "grow"]
+const TRANSFORM_VALUES := ["position", "rotation", "rotation_degrees", "quaternion", "scale", "transform"]
+const ENVIRONMENT_IGNORED := ["glow_enabled", "fog_enabled", "volumetric_fog_enabled", "ssao_enabled", "ssil_enabled", "ssr_enabled", "sdfgi_enabled", "adjustment_enabled", "tonemap_mode"]
+const LOOP_NAMES := {Animation.LOOP_NONE: "none", Animation.LOOP_LINEAR: "linear", Animation.LOOP_PINGPONG: "pingpong"}
+const BAKE_FPS := 30.0
 
-static func read(path: String) -> Dictionary:
-	if not path.begins_with("res://") or not path.ends_with(".tscn") or not FileAccess.file_exists(path):
-		return {"error": "Entry must be a saved .tscn inside this project."}
-	# M0 explicitly prohibits external resources, script resources and nested scenes.
-	# A textual resource whitelist also prevents instantiating an unchecked custom
-	# subresource script. Only use this pipeline on locally trusted projects.
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return {"error": "Unable to read entry scene."}
-	var text := file.get_as_text()
-	file.close()
-	var resource_type := RegEx.new()
-	resource_type.compile('^\\[sub_resource type="([^"]+)" ')
-	var property_name := RegEx.new()
-	property_name.compile("^([a-zA-Z_][a-zA-Z_0-9/]*) = ")
-	var track_name := RegEx.new()
-	track_name.compile("^tracks/[0-9]+/(type|imported|enabled|path|interp|loop_wrap|keys)$")
-	var current_resource := ""
-	for raw_line in text.split("\n"):
-		var line := raw_line.strip_edges()
-		if line.begins_with("[ext_resource") or line.begins_with("[connection") or line.begins_with("script ="):
-			return {"error": "M0 prohibits external resources, attached scripts and signal connections."}
-		if line.begins_with("[sub_resource"):
-			var matched := resource_type.search(line)
-			if matched == null or not RESOURCE_PROPERTIES.has(matched.get_string(1)):
-				return {"error": "Unsupported M0 subresource declaration: %s" % line}
-			current_resource = matched.get_string(1)
-		elif line.begins_with("["):
-			current_resource = ""
-		elif not current_resource.is_empty():
-			var prop := property_name.search(line)
-			if prop != null:
-				var key := prop.get_string(1)
-				if key not in RESOURCE_PROPERTIES[current_resource] and (current_resource != "Animation" or track_name.search(key) == null):
-					return {"error": "Unsupported M0 %s property: %s" % [current_resource, key]}
+var root: Node
+var issues := PackedStringArray()
+var warnings := PackedStringArray()
+## What the exporter needs, and what the GLB must contain when read back.
+var camera_id := ""
+var background := Color.BLACK
+var ambient := {"color": Color.BLACK, "energy": 0.0}
+var clips: Array[Dictionary] = []
+var interactions: Array[Dictionary] = []
+var expected := {"meshes": 0, "skinned": 0, "cameras": 0, "lights": 0}
+
+var _hidden: Array[Node] = []
+var _cameras: Array[Camera3D] = []
+var _environments: Array[WorldEnvironment] = []
+var _players: Array[AnimationPlayer] = []
+var _interaction_nodes: Array[Node] = []
+var _used_names: Dictionary = {}
+var _materials: Dictionary = {}
+var _new_material := StandardMaterial3D.new() # ClassDB has no defaults for properties that are only sometimes shown.
+
+func read(path: String) -> void:
+	_check_files(path, {})
+	if not issues.is_empty():
+		return
+	# Export what is on disk, not unsaved edits cached by the editor.
 	var packed := ResourceLoader.load(path, "PackedScene", ResourceLoader.CACHE_MODE_IGNORE) as PackedScene
 	if packed == null or not packed.can_instantiate():
-		return {"error": "Not an instantiable scene."}
-	var state := packed.get_state()
-	if state.get_base_scene_state() != null or state.get_connection_count() != 0:
-		return {"error": "Inherited scenes and signal connections are outside M0."}
-	for i in state.get_node_count():
-		var kind := str(state.get_node_type(i))
-		if kind not in NODE_TYPES or state.get_node_instance(i) != null or state.is_node_instance_placeholder(i):
-			return {"error": "Unsupported node %s (%s). M0 fails closed." % [state.get_node_path(i), kind]}
-		for property_idx in state.get_node_property_count(i):
-			var key := str(state.get_node_property_name(i, property_idx))
-			if key == "script":
-				return {"error": "Attached scripts are not supported."}
-			if key not in NODE_PROPERTIES[kind] and (kind == "AnimationPlayer" or key not in TRANSFORM_PROPERTIES):
-				return {"error": "Unsupported M0 node property %s.%s." % [state.get_node_path(i), key]}
-	var root := packed.instantiate(PackedScene.GEN_EDIT_STATE_DISABLED)
+		issues.append("The scene cannot be loaded; open it in the editor and fix missing resources.")
+		return
+	if not _check_state(packed.get_state(), ""):
+		return
+	root = packed.instantiate(PackedScene.GEN_EDIT_STATE_DISABLED)
 	if root == null:
-		return {"error": "Unable to instantiate trusted M0 scene."}
-	var error_text := _validate_root(root)
-	if not error_text.is_empty():
-		root.free()
-		return {"error": error_text}
-	return {"root": root}
-
-static func _validate_root(root: Node) -> String:
+		issues.append("The scene cannot be instantiated.")
+		return
 	if root.get_class() != "Node3D":
-		return "Root must be a Node3D."
-	var queue: Array[Node] = [root]
-	var players: Array[AnimationPlayer] = []
-	var camera: Camera3D
-	var light: DirectionalLight3D
-	var target: Node
-	var mesh_count := 0
-	while not queue.is_empty():
-		var node: Node = queue.pop_back()
-		if node.get_class() not in NODE_TYPES or node.get_script() != null:
-			return "Unsupported node or script: %s" % node.name
-		if node is Node3D and not node.visible:
-			return "Hidden nodes are not supported in M0."
-		if node.has_meta("extras"):
-			var extras: Variant = node.get_meta("extras")
-			if not extras is Dictionary or extras.size() != 1 or extras.get("lite_id") != "robot" or target != null or node.get_class() != "Node3D":
-				return "Exactly one Node3D may have extras={lite_id: robot}."
-			target = node
-		if node is MeshInstance3D:
-			mesh_count += 1
-			if not node.mesh is BoxMesh or node.material_override != null or node.get_surface_override_material(0) != null:
-				return "M0 only supports BoxMesh with its own StandardMaterial3D."
-			var material: Material = node.mesh.material
-			if not material is StandardMaterial3D:
-				return "Mesh material must be StandardMaterial3D."
-			if material.albedo_texture != null or material.normal_texture != null or material.roughness_texture != null or material.metallic_texture != null or material.emission_texture != null:
-				return "Texture export is not supported in M0."
-		if node is Camera3D:
-			if camera != null or str(node.name) != "Cam" or node.projection != Camera3D.PROJECTION_PERSPECTIVE:
-				return "Exactly one perspective Camera3D named Cam is required."
-			camera = node
-		if node is DirectionalLight3D:
-			if light != null or node.light_energy <= 0.0 or node.shadow_enabled:
-				return "Exactly one positive-energy shadow-free DirectionalLight3D is required."
-			light = node
-		if node is AnimationPlayer:
-			players.append(node)
-		for child: Node in node.get_children():
-			queue.push_back(child)
-	if mesh_count == 0 or target == null or camera == null or light == null or players.size() != 1:
-		return "M0 requires a mesh, one robot extras ID, Cam, one directional light and one AnimationPlayer."
-	if target == camera or target.is_ancestor_of(camera) or target.is_ancestor_of(light):
-		return "Cam and directional light must be outside the robot target subtree."
-	var player := players[0]
-	var animation_names := player.get_animation_list()
-	if animation_names.size() != 1 or animation_names[0] != "Nod":
-		return "Missing required clip Nod, or extra/duplicate clips present. M0 requires exactly one Nod."
-	var animation := player.get_animation(&"Nod")
-	if animation.loop_mode != Animation.LOOP_NONE or animation.get_track_count() == 0 or not player.autoplay.is_empty():
-		return "Nod must be a non-looping explicit animation, with tracks and no autoplay."
+		issues.append("%s: the root node must be a Node3D, not %s." % [root.name, root.get_class()])
+		return
+	_check_node(root)
+	_pick_camera()
+	_read_environment()
+	for player in _players:
+		_prepare_player(player)
+	for node in _interaction_nodes:
+		_read_interaction(node)
+	_check_manual_ids()
+	if not issues.is_empty():
+		return
+	# Only the exported copy loses these; the user's scene is untouched.
+	for node: Node in _hidden + _interaction_nodes + _environments:
+		if is_instance_valid(node):
+			node.get_parent().remove_child(node)
+			node.free()
+
+## Godot loads a scene even if files it uses are gone, with empty materials and meshes in their place.
+func _check_files(path: String, visited: Dictionary) -> void:
+	visited[path] = true
+	for dependency in ResourceLoader.get_dependencies(path):
+		# Either a path, or "uid::type::path", where the path is used if the UID is unknown.
+		var file := dependency
+		if "::" in dependency:
+			var uid := ResourceUID.text_to_id(dependency.get_slice("::", 0))
+			file = ResourceUID.get_id_path(uid) if ResourceUID.has_id(uid) else dependency.get_slice("::", 2)
+		if visited.has(file):
+			continue
+		if ResourceLoader.exists(file):
+			_check_files(file, visited)
+		else:
+			visited[file] = true
+			issues.append("%s: the file %s is missing." % [path, file])
+
+func free_scene() -> void:
+	if root != null:
+		root.free()
+		root = null
+
+func _issue(node: Node, message: String) -> void:
+	issues.append("%s: %s" % [_path(node), message])
+
+func _path(node: Node) -> String:
+	return String(root.name) if node == root else String(root.get_path_to(node))
+
+## Scripts and signals are found before instantiating. Returns false if instantiating could run user code.
+func _check_state(state: SceneState, prefix: String) -> bool:
+	var safe := true
+	var base := state.get_base_scene_state()
+	if base != null:
+		safe = _check_state(base, prefix)
+	for i in state.get_connection_count():
+		issues.append("%s: signal connection \"%s\" is not supported." % [_join(prefix, state.get_connection_source(i)), state.get_connection_signal(i)])
+	for i in state.get_node_count():
+		var path := _join(prefix, state.get_node_path(i))
+		var instance := state.get_node_instance(i)
+		if instance != null:
+			safe = _check_state(instance.get_state(), path) and safe
+		for k in state.get_node_property_count(i):
+			var script: Variant = state.get_node_property_value(i, k)
+			if state.get_node_property_name(i, k) != &"script" or not script is Script or script.resource_path == INTERACTION_SCRIPT:
+				continue
+			issues.append("%s: script %s is not supported. Use a LiteInteraction child node for tap actions." % [path, script.resource_path.get_file()])
+			safe = safe and script is GDScript and not script.is_tool()
+	return safe
+
+static func _join(prefix: String, path: NodePath) -> String:
+	var name := String(path).trim_prefix("./")
+	return name if prefix.is_empty() or prefix == "." else (prefix if name == "." else prefix + "/" + name)
+
+func _check_node(node: Node) -> void:
+	var script: Script = node.get_script()
+	if script != null and script.resource_path == INTERACTION_SCRIPT:
+		_interaction_nodes.append(node)
+		if node.get_child_count() > 0:
+			_issue(node, "a LiteInteraction cannot have children.")
+		return
+	var kind := node.get_class()
+	if kind not in NODE_TYPES:
+		_issue(node, "node type %s is not supported." % kind)
+	elif node is Node3D and not node.visible:
+		# The runtime ignores glTF visibility, so a hidden node would show up. Leave it out instead.
+		if node == root:
+			_issue(node, "the root node is hidden, so there is nothing to export.")
+			return
+		_hidden.append(node)
+		warnings.append("%s: hidden, not exported." % _path(node))
+		return
+	if node is Node3D and node.top_level:
+		_issue(node, "Top Level is not supported.")
+	if node is MeshInstance3D:
+		_check_mesh(node)
+	elif node is Skeleton3D:
+		# GLTFDocument drops the skeleton node itself and keeps only its bones.
+		if not node.transform.is_equal_approx(Transform3D.IDENTITY):
+			_issue(node, "a Skeleton3D must have an identity transform; move its parent instead.")
+	elif node is BoneAttachment3D:
+		if not node.get_parent() is Skeleton3D or node.use_external_skeleton or node.override_pose:
+			_issue(node, "only plain BoneAttachment3D children of a Skeleton3D are supported.")
+	elif node is Camera3D:
+		_check_camera(node)
+	elif node is Light3D:
+		_check_light(node)
+	elif node is AnimationPlayer:
+		_players.append(node)
+	elif node is WorldEnvironment:
+		_environments.append(node)
+		if node.get_child_count() > 0:
+			_issue(node, "a WorldEnvironment cannot have children.")
+	for child in node.get_children():
+		_check_node(child)
+
+func _check_mesh(node: MeshInstance3D) -> void:
+	var mesh := node.mesh
+	if mesh == null or mesh.get_surface_count() == 0:
+		return
+	expected["meshes"] += 1
+	if node.skin != null and node.get_node_or_null(node.skeleton) is Skeleton3D:
+		expected["skinned"] += 1
+	if mesh.get_class() not in MESH_TYPES:
+		_issue(node, "mesh type %s is not supported." % mesh.get_class())
+		return
+	if mesh is ArrayMesh and mesh.get_blend_shape_count() > 0:
+		_issue(node, "blend shapes are not supported.")
+	if node.material_overlay != null or node.transparency > 0.0 or node.visibility_range_begin > 0.0 or node.visibility_range_end > 0.0:
+		_issue(node, "material overlay, instance transparency and visibility range are not supported.")
+	for i in mesh.get_surface_count():
+		var format: int = mesh.surface_get_format(i) if mesh is ArrayMesh else 0
+		if format & Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS:
+			_issue(node, "surface %d uses 8 bone weights per vertex; the runtime supports 4." % i)
+		var material := node.get_active_material(i)
+		if material == null:
+			node.set_surface_override_material(i, _default_material())
+		else:
+			_check_material(node, i, material, bool(format & Mesh.ARRAY_FORMAT_COLOR))
+			if material is StandardMaterial3D and material.emission_enabled:
+				var fixed := _fix_emission(material)
+				if node.material_override != null:
+					node.material_override = fixed
+				else:
+					node.set_surface_override_material(i, fixed)
+
+func _check_material(node: MeshInstance3D, surface: int, material: Material, has_colors: bool) -> void:
+	var label := "material %d%s" % [surface, "" if material.resource_name.is_empty() else " \"%s\"" % material.resource_name]
+	if material.get_class() != "StandardMaterial3D":
+		_issue(node, "%s is a %s; only StandardMaterial3D is supported." % [label, material.get_class()])
+		return
+	var textures := PackedStringArray()
+	var changed := PackedStringArray()
+	for property in material.get_property_list():
+		var name: String = property["name"]
+		if not property["usage"] & PROPERTY_USAGE_STORAGE or name in MATERIAL_PROPERTIES or name.begins_with("metadata/"):
+			continue
+		var value: Variant = material.get(name)
+		if value is Texture2D:
+			textures.append(name)
+		elif value != _new_material.get(name) and not _is_inert(material, name):
+			changed.append(name)
+	if not textures.is_empty():
+		_issue(node, "%s uses textures, which are not supported yet: %s." % [label, ", ".join(textures)])
+	if not changed.is_empty():
+		_issue(node, "%s uses unsupported settings: %s." % [label, ", ".join(changed)])
+	if material.transparency not in [BaseMaterial3D.TRANSPARENCY_DISABLED, BaseMaterial3D.TRANSPARENCY_ALPHA, BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR, BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS]:
+		_issue(node, "%s uses an unsupported transparency mode." % label)
+	if material.cull_mode == BaseMaterial3D.CULL_FRONT:
+		_issue(node, "%s uses front-face culling, which is not supported." % label)
+	if material.shading_mode == BaseMaterial3D.SHADING_MODE_PER_VERTEX:
+		_issue(node, "%s uses per-vertex shading, which is not supported." % label)
+	if has_colors and not material.vertex_color_use_as_albedo:
+		_issue(node, "%s ignores the mesh's vertex colors, but the runtime always applies them. Enable Vertex Color > Use as Albedo or remove the colors." % label)
+
+## What Godot draws for a surface without a material. glTF's own default is fully metallic.
+func _default_material() -> StandardMaterial3D:
+	if not _materials.has(null):
+		var material := StandardMaterial3D.new()
+		# The built-in shader's 0.6 is an sRGB value in the Compatibility renderer and a linear one in the others.
+		var gray := Color(0.6, 0.6, 0.6)
+		material.albedo_color = gray if _is_compatibility() else gray.linear_to_srgb()
+		material.roughness = 0.8
+		material.metallic = 0.2
+		_materials[null] = material
+	return _materials[null]
+
+## GLTFDocument (4.9-dev) converts emission with linear_to_srgb() instead of srgb_to_linear(), so glowing materials
+## turn out pale. Pass a color that comes out right. Works on a copy, because materials can be shared resources.
+func _fix_emission(source: StandardMaterial3D) -> StandardMaterial3D:
+	if not _materials.has(source):
+		var energy := source.emission_energy_multiplier
+		# Compatibility multiplies by the energy before converting to linear, the other renderers after.
+		var linear := (source.emission * energy).srgb_to_linear() if _is_compatibility() else source.emission.srgb_to_linear() * energy
+		var strength := maxf(1.0, maxf(linear.r, maxf(linear.g, linear.b)))
+		var material: StandardMaterial3D = source.duplicate()
+		material.emission = (linear / strength).srgb_to_linear() # Undone by the exporter's linear_to_srgb().
+		material.emission_energy_multiplier = strength
+		_materials[source] = material
+	return _materials[source]
+
+static func _is_compatibility() -> bool:
+	return ProjectSettings.get_setting("rendering/renderer/rendering_method") == "gl_compatibility"
+
+static func _is_inert(material: Material, name: String) -> bool:
+	for prefix: String in MATERIAL_IGNORED:
+		if name.begins_with(prefix):
+			return true
+	for feature: String in MATERIAL_FEATURES:
+		if name.begins_with(feature) and name != feature + "_enabled" and material.get(feature + "_enabled") == false:
+			return true
+	return false
+
+func _check_camera(camera: Camera3D) -> void:
+	expected["cameras"] += 1
+	_cameras.append(camera)
+	if camera.projection != Camera3D.PROJECTION_PERSPECTIVE:
+		_issue(camera, "only perspective cameras are supported.")
+	if camera.keep_aspect != Camera3D.KEEP_HEIGHT or camera.h_offset != 0.0 or camera.v_offset != 0.0:
+		_issue(camera, "Keep Aspect must be Keep Height, and H/V Offset must be 0.")
+	if camera.environment != null or camera.attributes != null or camera.compositor != null:
+		_issue(camera, "camera environment, attributes and compositor are not supported; use a WorldEnvironment.")
+
+func _check_light(light: Light3D) -> void:
+	expected["lights"] += 1
+	if light.shadow_enabled:
+		_issue(light, "shadows are not supported.")
+	if light.light_negative or light.light_projector != null:
+		_issue(light, "negative lights and projectors are not supported.")
+	if light is DirectionalLight3D:
+		if light.sky_mode == DirectionalLight3D.SKY_MODE_SKY_ONLY:
+			_issue(light, "a sky-only light is not supported.")
+	elif not is_equal_approx(light.get_param(Light3D.PARAM_ATTENUATION), 2.0):
+		warnings.append("%s: the runtime always uses inverse-square falloff; set Attenuation to 2 to see the same result in Godot." % _path(light))
+	# Godot multiplies light energy by PI when shading, but writes the raw value to glTF.
+	light.light_energy *= PI
+
+func _pick_camera() -> void:
+	var current: Array[Camera3D] = _cameras.filter(func(c: Camera3D) -> bool: return c.current)
+	if _cameras.is_empty():
+		issues.append("The scene needs a visible Camera3D.")
+	elif _cameras.size() > 1 and current.size() != 1:
+		issues.append("The scene has %d cameras; enable Current on exactly one." % _cameras.size())
+	else:
+		camera_id = _assign_id(_cameras[0] if current.is_empty() else current[0])
+
+func _read_environment() -> void:
+	background = ProjectSettings.get_setting("rendering/environment/defaults/default_clear_color", Color(0.3, 0.3, 0.3))
+	if _environments.is_empty() or _environments[0].environment == null:
+		warnings.append("No WorldEnvironment, so there is no ambient light and unlit sides are black, as in a running Godot game.")
+		return
+	if _environments.size() > 1:
+		_issue(_environments[1], "only one WorldEnvironment is supported.")
+	var node := _environments[0]
+	var environment := node.environment
+	if environment.background_mode == Environment.BG_COLOR:
+		background = environment.background_color
+	elif environment.background_mode != Environment.BG_CLEAR_COLOR:
+		_issue(node, "the background must be Clear Color or Custom Color.")
+	match environment.ambient_light_source:
+		Environment.AMBIENT_SOURCE_COLOR:
+			ambient = {"color": environment.ambient_light_color, "energy": environment.ambient_light_energy}
+		Environment.AMBIENT_SOURCE_BG:
+			ambient = {"color": background, "energy": environment.background_energy_multiplier}
+		Environment.AMBIENT_SOURCE_SKY:
+			_issue(node, "ambient light from the sky is not supported; set Ambient Light > Source to Color.")
+	background = (background.srgb_to_linear() * environment.background_energy_multiplier).linear_to_srgb()
+	var ignored := PackedStringArray()
+	for name: String in ENVIRONMENT_IGNORED:
+		if environment.get(name):
+			ignored.append(name)
+	if not ignored.is_empty():
+		warnings.append("%s: ignored environment settings: %s." % [_path(node), ", ".join(ignored)])
+
+## Gives every animation a scene-wide unique name and tracks that glTF can represent faithfully.
+func _prepare_player(player: AnimationPlayer) -> void:
+	if not is_equal_approx(player.speed_scale, 1.0):
+		_issue(player, "Speed Scale must be 1.")
 	var animation_root := player.get_node_or_null(player.root_node)
 	if animation_root == null:
-		return "Unable to resolve AnimationPlayer root."
-	for i in animation.get_track_count():
-		var track_path := animation.track_get_path(i)
-		if animation.track_get_type(i) == Animation.TYPE_METHOD:
-			return "Call Method track is unsupported; M0 never exports executable animation events."
-		if animation.track_get_type(i) != Animation.TYPE_ROTATION_3D or animation.track_get_interpolation_type(i) != Animation.INTERPOLATION_LINEAR or not animation.track_is_enabled(i) or animation.track_get_key_count(i) < 2 or track_path.get_subname_count() != 0:
-			return "M0 animation tracks must be enabled linear rotation_3d tracks with at least two keys."
-		var animated_node := animation_root.get_node_or_null(track_path)
-		if not animated_node is Node3D or (animated_node != target and not target.is_ancestor_of(animated_node)):
-			return "Nod animates a target outside the robot subtree."
-	return ""
+		_issue(player, "the Root Node does not exist.")
+		return
+	var library := AnimationLibrary.new()
+	var player_id := _unique_name(_path(player), "player")
+	for source: StringName in player.get_animation_list():
+		if String(source).get_file() == "RESET":
+			continue
+		if player.animation_get_next(source) != &"":
+			_issue(player, "animation \"%s\": Next animations are not supported." % source)
+		var animation: Animation = player.get_animation(source).duplicate()
+		var channels := _prepare_tracks(player, source, animation_root, animation)
+		if channels == 0:
+			warnings.append("%s: animation \"%s\" has nothing to export and was skipped." % [_path(player), source])
+			continue
+		var clip_name := _unique_name("%s_%s" % [_path(player), source], "clip")
+		library.add_animation(clip_name, animation)
+		clips.append({"id": clip_name, "source": source, "node": player, "player": player_id, "channels": channels,
+			"loop": LOOP_NAMES[animation.loop_mode], "autoplay": player.autoplay == String(source)})
+	player.autoplay = ""
+	for name in player.get_animation_library_list():
+		player.remove_animation_library(name)
+	player.add_animation_library(&"", library)
+
+## Returns the number of glTF channels the animation must produce.
+func _prepare_tracks(player: AnimationPlayer, source: StringName, animation_root: Node, animation: Animation) -> int:
+	var channels: Dictionary = {}
+	for i in range(animation.get_track_count() - 1, -1, -1):
+		if not animation.track_is_enabled(i) or animation.track_get_key_count(i) == 0:
+			animation.remove_track(i)
+			continue
+		var path := animation.track_get_path(i)
+		var problem := ""
+		var node := animation_root.get_node_or_null(NodePath(path.get_concatenated_names()))
+		var property := String(path.get_concatenated_subnames())
+		var type := animation.track_get_type(i)
+		if _hidden.any(func(h: Node) -> bool: return node != null and (h == node or h.is_ancestor_of(node))):
+			animation.remove_track(i)
+			continue
+		if not node is Node3D:
+			problem = "the target is missing or is not a Node3D"
+		elif type == Animation.TYPE_VALUE:
+			if property not in TRANSFORM_VALUES:
+				problem = "only position, rotation and scale can be animated"
+			elif node is Skeleton3D:
+				problem = "a Skeleton3D cannot be animated itself, only its bones"
+		elif type not in [Animation.TYPE_POSITION_3D, Animation.TYPE_ROTATION_3D, Animation.TYPE_SCALE_3D]:
+			problem = "only position, rotation and scale tracks are supported"
+		elif node is Skeleton3D and (property.is_empty() or node.find_bone(property) == -1):
+			problem = "the bone does not exist"
+		elif animation.track_is_compressed(i):
+			problem = "compressed tracks are not supported; turn off compression in the import settings"
+		if not problem.is_empty():
+			_issue(player, "animation \"%s\", track \"%s\": %s." % [source, path, problem])
+			continue
+		if type == Animation.TYPE_VALUE and animation.value_track_get_update_mode(i) == Animation.UPDATE_DISCRETE:
+			animation.track_set_interpolation_type(i, Animation.INTERPOLATION_NEAREST)
+		if type == Animation.TYPE_VALUE and property.begins_with("rotation"):
+			i = _bake_rotation(animation, i, node, NodePath(path.get_concatenated_names()), property == "rotation_degrees")
+			type = Animation.TYPE_ROTATION_3D
+		_fit_to_length(animation, i)
+		var channel: String = property if type == Animation.TYPE_VALUE else ["position", "rotation", "scale"][type - Animation.TYPE_POSITION_3D]
+		channel = {"quaternion": "rotation"}.get(channel, channel)
+		var bone := property if node is Skeleton3D else ""
+		for name: String in (["position", "rotation", "scale"] if channel == "transform" else [channel]):
+			channels["%s:%s:%s" % [node.get_instance_id(), bone, name]] = true
+	return channels.size()
+
+## Euler angles interpolate per axis in Godot, but glTF only has quaternions: a 0 to 360 degree spin would not move.
+static func _bake_rotation(animation: Animation, track: int, node: Node3D, path: NodePath, degrees: bool) -> int:
+	var times: Array[float] = []
+	var stepped := animation.track_get_interpolation_type(track) == Animation.INTERPOLATION_NEAREST
+	if stepped:
+		for key in animation.track_get_key_count(track):
+			times.append(animation.track_get_key_time(track, key))
+	else:
+		var steps := maxi(1, ceili(animation.length * BAKE_FPS))
+		for step in steps + 1:
+			times.append(animation.length * step / steps)
+	var baked := animation.add_track(Animation.TYPE_ROTATION_3D)
+	animation.track_set_path(baked, path)
+	animation.track_set_interpolation_type(baked, Animation.INTERPOLATION_NEAREST if stepped else Animation.INTERPOLATION_LINEAR)
+	for time in times:
+		var euler: Vector3 = animation.value_track_interpolate(track, time)
+		if degrees:
+			euler *= PI / 180.0
+		animation.rotation_track_insert_key(baked, time, Basis.from_euler(euler, node.rotation_order).get_rotation_quaternion())
+	animation.remove_track(track)
+	return animation.get_track_count() - 1
+
+## The runtime derives a clip's length from its keys and does not blend the last key into the first one.
+static func _fit_to_length(animation: Animation, track: int) -> void:
+	var values: Dictionary = {}
+	for time: float in [0.0, animation.length]:
+		match animation.track_get_type(track):
+			Animation.TYPE_POSITION_3D: values[time] = animation.position_track_interpolate(track, time)
+			Animation.TYPE_ROTATION_3D: values[time] = animation.rotation_track_interpolate(track, time)
+			Animation.TYPE_SCALE_3D: values[time] = animation.scale_track_interpolate(track, time)
+			_: values[time] = animation.value_track_interpolate(track, time)
+	for key in range(animation.track_get_key_count(track) - 1, -1, -1):
+		if animation.track_get_key_time(track, key) > animation.length:
+			animation.track_remove_key(track, key)
+	for time: float in values:
+		if animation.track_find_key(track, time, Animation.FIND_MODE_APPROX) == -1:
+			animation.track_insert_key(track, time, values[time])
+
+func _read_interaction(node: Node) -> void:
+	var target := node.get_parent()
+	if target.get_class() not in ["Node3D", "MeshInstance3D"]:
+		_issue(node, "a LiteInteraction must be a child of a Node3D or MeshInstance3D, not %s." % target.get_class())
+		return
+	if not (target is MeshInstance3D or target.find_children("*", "MeshInstance3D", true, false).any(func(m: Node) -> bool: return m.is_visible())):
+		_issue(node, "\"%s\" has no mesh to tap." % target.name)
+		return
+	var wanted: StringName = node.get("clip")
+	var chosen: NodePath = node.get("player")
+	var matches := clips.filter(func(c: Dictionary) -> bool: return c["source"] == wanted)
+	if not chosen.is_empty():
+		var player := node.get_node_or_null(chosen)
+		matches = matches.filter(func(c: Dictionary) -> bool: return c["node"] == player)
+	else:
+		var inside := matches.filter(func(c: Dictionary) -> bool: return target.is_ancestor_of(c["node"]))
+		if not inside.is_empty():
+			matches = inside
+	if matches.size() != 1:
+		_issue(node, ("animation \"%s\" was not found." if matches.is_empty() else "several AnimationPlayers have \"%s\"; set Player.") % wanted)
+		return
+	var id := _assign_id(target)
+	if interactions.any(func(i: Dictionary) -> bool: return i["target"] == id):
+		_issue(node, "\"%s\" already has a tap interaction." % target.name)
+		return
+	interactions.append({"event": "tap", "target": id, "clip": matches[0]["id"]})
+
+## Referenced nodes are found by extras.lite_id, because glTF and three.js both rename nodes.
+func _assign_id(node: Node) -> String:
+	var extras: Variant = node.get_meta("extras", {})
+	if not extras is Dictionary:
+		_issue(node, "the \"extras\" metadata must be a Dictionary.")
+		return ""
+	if not extras.has("lite_id"):
+		extras = extras.duplicate()
+		extras["lite_id"] = _unique_name(_path(node), "node")
+		node.set_meta("extras", extras)
+	return str(extras["lite_id"])
+
+func _check_manual_ids() -> void:
+	var pattern := RegEx.create_from_string("^[a-zA-Z][a-zA-Z0-9_-]{0,127}$")
+	var owners: Dictionary = {}
+	for node: Node in [root] + root.find_children("*", "Node3D", true, false):
+		var extras: Variant = node.get_meta("extras", {})
+		if not extras is Dictionary or not extras.has("lite_id"):
+			continue
+		var id: Variant = extras["lite_id"]
+		if not id is String or pattern.search(id) == null:
+			_issue(node, "lite_id must start with a letter and use only letters, digits, - and _.")
+		elif owners.has(id):
+			_issue(node, "lite_id \"%s\" is already used by %s." % [id, _path(owners[id])])
+		owners[id] = node
+
+## Same scene, same names: exports stay reproducible.
+func _unique_name(path: String, prefix: String) -> String:
+	var base := prefix + "_" + RegEx.create_from_string("[^A-Za-z0-9_-]").sub(path, "_", true).left(96)
+	var name := base
+	var n := 2
+	while _used_names.has(name):
+		name = "%s_%d" % [base, n]
+		n += 1
+	_used_names[name] = true
+	return name

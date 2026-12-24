@@ -1,4 +1,6 @@
-[gd_scene load_steps=9 format=3]
+[gd_scene load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://addons/wechat_lite/lite_interaction.gd" id="1_tap"]
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_body"]
 albedo_color = Color(0.20, 0.70, 0.65, 1)
@@ -38,7 +40,17 @@ tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 1, 0.4, 1, 0.258819, 0, 0, 0.9
 [sub_resource type="AnimationLibrary" id="AnimationLibrary_robot"]
 _data = {&"Nod": SubResource("Animation_nod")}
 
+[sub_resource type="Environment" id="Environment_robot"]
+background_mode = 1
+background_color = Color(0.09, 0.157, 0.231, 1)
+ambient_light_source = 2
+ambient_light_color = Color(1, 1, 1, 1)
+ambient_light_energy = 0.3
+
 [node name="Scene" type="Node3D"]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_robot")
 
 [node name="Robot" type="Node3D" parent="."]
 metadata/extras = {"lite_id": "robot"}
@@ -61,6 +73,10 @@ mesh = SubResource("BoxMesh_eye")
 [node name="EyeRight" type="MeshInstance3D" parent="Robot/Head"]
 position = Vector3(0.22, 0.4, 0.36)
 mesh = SubResource("BoxMesh_eye")
+
+[node name="OnTap" type="Node" parent="Robot"]
+script = ExtResource("1_tap")
+clip = &"Nod"
 
 [node name="Cam" type="Camera3D" parent="."]
 position = Vector3(0, 1.15, 3.9)

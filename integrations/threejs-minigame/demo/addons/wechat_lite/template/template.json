@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "runtimeVersion": "0.2.0",
+  "three": "0.188.0",
+  "files": [
+    {
+      "path": "game.js",
+      "bytes": 662741,
+      "sha256": "43a46048df560349e26d4df6ab24a74d4140af278bba9fec6fd32ed435020f42"
+    },
+    {
+      "path": "game.json",
+      "bytes": 64,
+      "sha256": "82526622d158db584fe0783eb469d01eaaa33a85360c28d83bf2b01cb031b8ec"
+    },
+    {
+      "path": "project.config.json",
+      "bytes": 648,
+      "sha256": "8d2af0aa6d12cceb5df03434e145565ee9087d13427e4e90f29e6d612d606d31"
+    },
+    {
+      "path": "THREE-LICENSE.txt",
+      "bytes": 1081,
+      "sha256": "8b378ebe60e2fe500158cb0ac71cb5e8b7d92953c2abcc63a0eb90499653b5bc"
+    }
+  ]
+}

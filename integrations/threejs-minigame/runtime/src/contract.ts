@@ -1,13 +1,16 @@
-export const RUNTIME_VERSION = "0.1.0";
+export const RUNTIME_VERSION = "0.2.0";
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
+export type Loop = "none" | "linear" | "pingpong";
+/** `camera.node` and `interactions[].target` are `extras.lite_id` values in the GLB, not node names. Colors are linear. */
 export type SceneSpec = {
-  schemaVersion: 1;
+  schemaVersion: 2;
   runtimeVersion: string;
   entryScene: string;
-  models: { id: string; file: string; targetNode: string }[];
+  models: { id: string; file: string }[];
   camera: { model: string; node: string };
+  background: number[];
   ambientLight: { color: number[]; intensity: number };
-  clips: { id: string; model: string; name: string; loop: "none" }[];
+  clips: { id: string; model: string; name: string; player: string; loop: Loop; autoplay: boolean }[];
   interactions: { event: "tap"; target: string; action: { type: "playClip"; clip: string } }[];
 };
 export type Manifest = { schemaVersion: 1; files: { path: string; bytes: number; sha256: string }[] };
@@ -29,13 +32,17 @@ function id(v: unknown, context: string): string {
   need(/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(s), context + ": invalid id");
   return s;
 }
-function list(v: unknown, name: string): any[] {
-  need(Array.isArray(v) && v.length > 0 && v.length <= 32, name + ": expected 1..32 entries");
+function list(v: unknown, name: string, min = 1, max = 32): any[] {
+  need(Array.isArray(v) && v.length >= min && v.length <= max, name + ": expected " + min + ".." + max + " entries");
   return v;
 }
 function number(v: unknown, min: number, max: number, context: string): number {
   need(typeof v === "number" && Number.isFinite(v) && v >= min && v <= max, context + ": invalid number");
   return v;
+}
+function rgb(v: unknown, context: string): number[] {
+  need(Array.isArray(v) && v.length === 3, context + ": expected RGB");
+  return v.map(c => number(c, 0, 1, context));
 }
 function unique<T>(a: T[], name: string): Set<T> {
   const set = new Set(a);
@@ -62,44 +69,45 @@ export function parseManifest(input: unknown): Manifest {
   });
   const paths = unique(files.map(f => f.path), "manifest files");
   need(paths.has("scene.json"), "manifest: scene.json missing");
-  need(files.reduce((n, f) => n + f.bytes, 0) <= 16 * 1024 * 1024, "M0 asset budget exceeded");
+  need(files.reduce((n, f) => n + f.bytes, 0) <= 16 * 1024 * 1024, "asset budget exceeded");
   return { schemaVersion: 1, files };
 }
 export function parseScene(input: unknown): SceneSpec {
-  const s = record(input, ["schemaVersion", "runtimeVersion", "entryScene", "models", "camera", "ambientLight", "clips", "interactions"], "scene");
-  need(s.schemaVersion === 1 && s.runtimeVersion === RUNTIME_VERSION, "unsupported scene/runtime schema");
+  const s = record(input, ["schemaVersion", "runtimeVersion", "entryScene", "models", "camera", "background", "ambientLight", "clips", "interactions"], "scene");
+  need(s.schemaVersion === 2 && s.runtimeVersion === RUNTIME_VERSION, "unsupported scene/runtime schema; export again with the matching addon");
   const models = list(s.models, "models").map((v) => {
-    const m = record(v, ["id", "file", "targetNode"], "model");
-    need(/^assets\/.+\.glb$/.test(localPath(m.file)), "M0 accepts local assets/*.glb only");
-    return { id: id(m.id, "model id"), file: m.file, targetNode: str(m.targetNode, "targetNode") };
+    const m = record(v, ["id", "file"], "model");
+    need(/^assets\/.+\.glb$/.test(localPath(m.file)), "only local assets/*.glb models are supported");
+    return { id: id(m.id, "model id"), file: m.file };
   });
   const modelIds = unique(models.map(m => m.id), "model IDs");
   need(modelIds.has(id(s.entryScene, "entryScene")), "entryScene model missing");
   const camera = record(s.camera, ["model", "node"], "camera");
   need(modelIds.has(id(camera.model, "camera model")), "camera model missing");
-  str(camera.node, "camera node");
+  id(camera.node, "camera node");
+  const background = rgb(s.background, "background");
   const light = record(s.ambientLight, ["color", "intensity"], "ambientLight");
-  need(Array.isArray(light.color) && light.color.length === 3, "ambientLight.color: expected RGB");
-  light.color.forEach((c: unknown) => number(c, 0, 1, "ambientLight color"));
-  number(light.intensity, 0, 8, "ambientLight intensity");
-  const clips = list(s.clips, "clips").map(v => {
-    const clip = record(v, ["id", "model", "name", "loop"], "clip");
+  rgb(light.color, "ambientLight color");
+  number(light.intensity, 0, 1000, "ambientLight intensity");
+  const clips = list(s.clips, "clips", 0, 512).map(v => {
+    const clip = record(v, ["id", "model", "name", "player", "loop", "autoplay"], "clip");
     need(modelIds.has(id(clip.model, "clip model")), "clip model missing");
-    need(clip.loop === "none", "only non-looping clip supported in M0");
-    return { id: id(clip.id, "clip id"), model: clip.model, name: str(clip.name, "clip name"), loop: "none" as const };
+    need(["none", "linear", "pingpong"].includes(clip.loop), "unsupported clip loop mode");
+    need(typeof clip.autoplay === "boolean", "clip autoplay: expected boolean");
+    return { id: id(clip.id, "clip id"), model: clip.model, name: str(clip.name, "clip name"), player: id(clip.player, "clip player"), loop: clip.loop as Loop, autoplay: clip.autoplay };
   });
   const clipIds = unique(clips.map(c => c.id), "clip IDs");
   unique(clips.map(c => c.model + ":" + c.name), "clip names");
-  const interactions = list(s.interactions, "interactions").map(v => {
+  unique(clips.filter(c => c.autoplay).map(c => c.player), "autoplay clips per player");
+  const interactions = list(s.interactions, "interactions", 0, 256).map(v => {
     const i = record(v, ["event", "target", "action"], "interaction");
-    need(i.event === "tap" && modelIds.has(id(i.target, "interaction target")), "unsupported interaction or target missing");
+    need(i.event === "tap", "unsupported interaction event");
     const a = record(i.action, ["type", "clip"], "action");
     need(a.type === "playClip" && clipIds.has(id(a.clip, "action clip")), "unsupported action or clip missing");
-    need(clips.find(c => c.id === a.clip)?.model === i.target, "interaction target and clip model mismatch");
-    return { event: "tap" as const, target: i.target, action: { type: "playClip" as const, clip: a.clip } };
+    return { event: "tap" as const, target: id(i.target, "interaction target"), action: { type: "playClip" as const, clip: a.clip } };
   });
   unique(interactions.map(i => i.target), "tap target");
-  return { schemaVersion: 1, runtimeVersion: RUNTIME_VERSION, entryScene: s.entryScene, models, camera, ambientLight: light, clips, interactions };
+  return { schemaVersion: 2, runtimeVersion: RUNTIME_VERSION, entryScene: s.entryScene, models, camera, background, ambientLight: light, clips, interactions };
 }
 export function verifyManifestScene(m: Manifest, s: SceneSpec): void {
   const expected = new Set(["scene.json", ...s.models.map(model => model.file)]);
@@ -148,7 +156,7 @@ export function installAbortController(scope: any): void {
     }
   };
 }
-/** M0 supports untextured self-contained GLB 2.0, never external URI/decoder/JS. */
+/** Supports untextured self-contained GLB 2.0, never external URI/decoder/JS. */
 export function inspectGLB(buffer: ArrayBuffer): any {
   need(buffer instanceof ArrayBuffer && buffer.byteLength >= 20 && buffer.byteLength <= MAX_FILE_BYTES, "invalid GLB size");
   const v = new DataView(buffer);
@@ -165,14 +173,14 @@ export function inspectGLB(buffer: ArrayBuffer): any {
     } else if (type === 0x004e4942) {
       need(json !== null && binBytes === undefined, "unexpected GLB BIN chunk");
       binBytes = n;
-    } else throw new Error("M0 rejects unknown GLB chunk");
+    } else throw new Error("unknown GLB chunk");
     offset += n;
   }
   need(json?.asset?.version === "2.0", "not glTF 2.0");
   need(Array.isArray(json.buffers) && json.buffers.length === 1 && !("uri" in json.buffers[0]) &&
     Number.isInteger(json.buffers[0].byteLength) && json.buffers[0].byteLength > 0 &&
     binBytes !== undefined && binBytes >= json.buffers[0].byteLength && binBytes - json.buffers[0].byteLength < 4,
-    "M0 requires one embedded geometry buffer");
+    "GLB requires one embedded geometry buffer");
   const allowedExtensions = new Set(["KHR_materials_unlit", "KHR_lights_punctual", "KHR_materials_specular", "KHR_materials_ior", "KHR_materials_emissive_strength"]);
   // Godot marks its single root with an optional extension. GLTFDocument.xml
   // documents that an unaware glTF client treats it like KEEP_ROOT. Permit only
@@ -184,6 +192,7 @@ export function inspectGLB(buffer: ArrayBuffer): any {
     } else need(allowedExtensions.has(e), "unsupported glTF extension: " + e);
   }
   need((json.images?.length ?? 0) === 0 && (json.textures?.length ?? 0) === 0,
-    "textured GLB unsupported in M0; test local PNG separately with build:texture");
+    "textured GLB unsupported; test local PNG separately with build:texture");
+  need(!(json.meshes ?? []).some((m: any) => m.primitives?.some((p: any) => p.targets)), "morph targets unsupported");
   return json;
 }

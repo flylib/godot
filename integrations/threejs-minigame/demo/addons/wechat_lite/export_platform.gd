@@ -2,14 +2,19 @@
 extends EditorExportPlatformExtension
 
 const SCENE_OPTION := "scene/entry"
-const MODEL_FILE := "assets/robot.glb"
+# Preset option names are stored in export_presets.cfg: do not rename them.
+const NAME_OPTION := "project/name"
+const APP_ID_OPTION := "project/app_id"
+const ORIENTATION_OPTION := "project/orientation"
+const MAX_SIZE_OPTION := "package/max_size_mib"
+const ORIENTATIONS := ["portrait", "landscape"]
 const SCENE_FILE := "scene.json"
-const META_ID := "robot"
-const CLIP_NAME := "Nod"
-const CAMERA_NAME := "Cam"
-const MAX_CONTENT_BYTES := 1024 * 1024
+const MAIN_PACKAGE_MIB := 4.0 # WeChat's limit for a game without subpackages.
+const MAX_PACKAGE_MIB := 20.0
 
 const SceneReader = preload("res://addons/wechat_lite/scene_reader.gd")
+const GlbExporter = preload("res://addons/wechat_lite/glb_exporter.gd")
+const PackageWriter = preload("res://addons/wechat_lite/package_writer.gd")
 
 func _get_name() -> String:
 	return "WeChat Lite"
@@ -32,33 +37,67 @@ func _get_preset_features(_preset: EditorExportPreset) -> PackedStringArray:
 	return ["wechat_lite"]
 
 func _get_binary_extensions(_preset: EditorExportPreset) -> PackedStringArray:
-	return ["zip"]
+	# "json" writes a DevTools project folder; the dialog only offers files, so its folder is used.
+	return ["json", "zip"]
 
 func _get_export_options() -> Array[Dictionary]:
-	return [{
-		"name": SCENE_OPTION,
-		"type": TYPE_STRING,
-		"hint": PROPERTY_HINT_FILE,
-		"hint_string": "*.tscn",
-		"default_value": "",
-	}]
+	return [
+		{"name": SCENE_OPTION, "type": TYPE_STRING, "hint": PROPERTY_HINT_FILE, "hint_string": "*.tscn", "default_value": ""},
+		# Empty name and ID mean "keep what the exported project already has".
+		{"name": NAME_OPTION, "type": TYPE_STRING, "hint": PROPERTY_HINT_PLACEHOLDER_TEXT, "hint_string": "Godot project name", "default_value": ""},
+		{"name": APP_ID_OPTION, "type": TYPE_STRING, "hint": PROPERTY_HINT_PLACEHOLDER_TEXT, "hint_string": "DevTools guest ID", "default_value": ""},
+		{"name": ORIENTATION_OPTION, "type": TYPE_INT, "hint": PROPERTY_HINT_ENUM, "hint_string": "Portrait,Landscape", "default_value": 0},
+		{"name": MAX_SIZE_OPTION, "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "0.5,%s,0.1,suffix:MiB" % MAX_PACKAGE_MIB, "default_value": MAIN_PACKAGE_MIB},
+	]
 
 func _entry_path(preset: EditorExportPreset) -> String:
-	var entry := str(preset.get(SCENE_OPTION)).strip_edges()
+	var entry := _text_option(preset, SCENE_OPTION)
 	if entry.is_empty():
 		entry = str(ProjectSettings.get_setting("application/run/main_scene", ""))
 	return ResourceUID.ensure_path(entry)
+
+func _text_option(preset: EditorExportPreset, option: String) -> String:
+	var value: Variant = preset.get(option)
+	return "" if value == null else str(value).strip_edges()
+
+## What is wrong with an option, or an empty string. Shown in the export dialog and checked before exporting.
+func _get_export_option_warning(preset: EditorExportPreset, option: StringName) -> String:
+	var value: Variant = preset.get(option)
+	match String(option):
+		SCENE_OPTION:
+			var entry := _entry_path(preset)
+			if not (entry.begins_with("res://") and entry.ends_with(".tscn") and FileAccess.file_exists(entry)):
+				return "Choose a saved .tscn scene in Scene > Entry, or set the project's main scene."
+		NAME_OPTION:
+			var name := _text_option(preset, option)
+			if name.length() > 64 or RegEx.create_from_string("[\\x00-\\x1f\\x7f]").search(name) != null:
+				return "Project > Name must be a single line of at most 64 characters."
+		APP_ID_OPTION:
+			var id := _text_option(preset, option)
+			if not id.is_empty() and RegEx.create_from_string("^wx[0-9a-f]{16}$").search(id) == null:
+				return "Project > App ID must be \"wx\" followed by 16 lowercase hexadecimal digits. Leave it empty to use DevTools' guest ID."
+		ORIENTATION_OPTION:
+			if value != null and (not value is int or value < 0 or value >= ORIENTATIONS.size()):
+				return "Project > Orientation must be Portrait or Landscape."
+		MAX_SIZE_OPTION:
+			# Written so that NaN fails too.
+			if value != null and not ((value is float or value is int) and value > 0.0 and value <= MAX_PACKAGE_MIB):
+				return "Package > Max Size must be more than 0 and at most %d MiB." % MAX_PACKAGE_MIB
+	return ""
 
 func _has_valid_export_configuration(_preset: EditorExportPreset, _debug: bool) -> bool:
 	set_config_missing_templates(false)
 	return true
 
 func _has_valid_project_configuration(preset: EditorExportPreset) -> bool:
-	var entry := _entry_path(preset)
-	var valid := entry.begins_with("res://") and entry.ends_with(".tscn") and FileAccess.file_exists(entry)
-	if not valid:
-		set_config_error("M0 requires a saved local .tscn entry scene.")
-	return valid
+	var problems := PackedStringArray()
+	for option in _get_export_options():
+		var problem := _get_export_option_warning(preset, option["name"])
+		if not problem.is_empty():
+			problems.append(problem)
+	if not problems.is_empty():
+		set_config_error("\n".join(problems))
+	return problems.is_empty()
 
 func _can_export(preset: EditorExportPreset, debug: bool) -> bool:
 	return _has_valid_export_configuration(preset, debug) and _has_valid_project_configuration(preset)
@@ -76,195 +115,91 @@ func _export_zip_patch(_preset: EditorExportPreset, _debug: bool, _path: String,
 	return _fail("Patch export is not supported for the lightweight target.")
 
 func _export_project(preset: EditorExportPreset, _debug: bool, path: String, _flags: int) -> Error:
-	if not path.ends_with(".zip"):
-		return _fail("Select a .zip output file.")
-	var absolute_path := ProjectSettings.globalize_path(path)
-	if not absolute_path.is_absolute_path() or FileAccess.file_exists(absolute_path):
-		return _fail("Output ZIP already exists or its path is not absolute. Choose a fresh output file.")
-	if not DirAccess.dir_exists_absolute(absolute_path.get_base_dir()):
-		return _fail("The output parent directory does not exist.")
-	var result: Dictionary = SceneReader.read(_entry_path(preset))
-	if not result.get("error", "").is_empty():
-		return _fail(result["error"], ERR_INVALID_DATA)
-	var root: Node = result["root"]
-	# Godot's GLTFDocument copies node metadata/extras into emitted glTF extras.
-	# Off-tree instantiation is only used for the trusted, script-free M0 subset.
-	var document := GLTFDocument.new()
-	var state := GLTFState.new()
-	var err := document.append_from_scene(root, state)
-	if err != OK:
-		root.free()
-		return _fail("GLTFDocument.append_from_scene failed: %s" % error_string(err), err)
-	var glb := document.generate_buffer(state)
-	root.free()
-	# Derive the exported node/clip identifiers from emitted GLB, not source names.
-	var contract := _make_contract(glb)
-	if not contract.get("error", "").is_empty():
-		return _fail(contract["error"], ERR_INVALID_DATA)
-	var scene_data: PackedByteArray = JSON.stringify(contract["scene"], "\t").to_utf8_buffer()
-	var files: Dictionary = {SCENE_FILE: scene_data, MODEL_FILE: glb}
+	var as_zip := path.get_extension().to_lower() == "zip"
+	if not as_zip and path.get_extension().to_lower() != "json":
+		return _fail("Select a .json file name to export a project folder, or a .zip file.")
+	var output := ProjectSettings.globalize_path(path)
+	if output.is_relative_path(): # As stored in export_presets.cfg: relative to the project.
+		output = ProjectSettings.globalize_path("res://").path_join(output)
+	output = output.simplify_path()
+	if not as_zip:
+		output = output.get_base_dir()
+	if not DirAccess.dir_exists_absolute(output.get_base_dir() if as_zip else output):
+		return _fail("The output folder does not exist.")
+	if PackageWriter.is_inside_project(output):
+		return _fail("The output must be outside the Godot project, or the editor would import the exported files.")
+	# The dialog and command line check this first, but other callers of export_project() may not.
+	if not _has_valid_project_configuration(preset):
+		return _fail(get_config_error())
+	var reader := SceneReader.new()
+	reader.read(_entry_path(preset))
+	if not reader.issues.is_empty():
+		reader.free_scene()
+		return _fail_all(reader.issues)
+	var model := GlbExporter.new()
+	model.export_scene(reader)
+	reader.free_scene()
+	if not model.error.is_empty():
+		return _fail(model.error, ERR_INVALID_DATA)
+	var files: Dictionary = {
+		SCENE_FILE: JSON.stringify(model.scene, "\t").to_utf8_buffer(),
+		GlbExporter.MODEL_FILE: model.glb,
+	}
 	var manifest_items: Array[Dictionary] = []
-	var total_bytes := 0
 	for filename: String in files:
 		var bytes: PackedByteArray = files[filename]
-		var hash := HashingContext.new()
-		err = hash.start(HashingContext.HASH_SHA256)
-		if err != OK:
-			return _fail("Unable to initialize SHA-256.", err)
-		err = hash.update(bytes)
-		if err != OK:
-			return _fail("Unable to hash %s." % filename, err)
-		manifest_items.append({"path": filename, "bytes": bytes.size(), "sha256": hash.finish().hex_encode()})
-		total_bytes += bytes.size()
+		manifest_items.append({"path": filename, "bytes": bytes.size(), "sha256": PackageWriter.sha256(bytes)})
 	var manifest := JSON.stringify({"schemaVersion": 1, "files": manifest_items}, "\t").to_utf8_buffer()
-	total_bytes += manifest.size()
-	if total_bytes > MAX_CONTENT_BYTES:
-		return _fail("M0 content exceeds 1 MiB uncompressed; simplify the fixture.")
 	files["manifest.json"] = manifest
 
-	# Stage only this ZIP, verify the exact files by reading them back, then rename.
-	var staged := "%s.tmp-%d-%d" % [absolute_path, OS.get_process_id(), Time.get_ticks_usec()]
-	var packer := ZIPPacker.new()
-	err = packer.open(staged)
-	if err != OK:
-		return _fail("Unable to open staged ZIP.", err)
-	for filename: String in files:
-		err = packer.open_file(filename)
-		if err != OK:
-			break
-		var write_err := packer.write_file(files[filename])
-		var close_err := packer.close_file()
-		err = write_err if write_err != OK else close_err
-		if err != OK:
-			break
-	var zip_close := packer.close()
-	if err == OK:
-		err = zip_close
-	if err == OK:
-		err = _verify_zip(staged, files)
-	if err == OK:
-		if FileAccess.file_exists(absolute_path):
-			err = ERR_ALREADY_EXISTS
-		else:
-			err = DirAccess.rename_absolute(staged, absolute_path)
-	if err != OK:
-		if FileAccess.file_exists(staged):
-			DirAccess.remove_absolute(staged)
-		return _fail("M0 ZIP was not completed: %s" % error_string(err), err)
-	add_message(EXPORT_MESSAGE_INFO, "WeChat Lite", "Exported M0 content ZIP (%d uncompressed bytes)." % total_bytes)
-	print("WeChat Lite M0 exported: %s" % absolute_path)
+	var package: Dictionary = PackageWriter.add_template(files)
+	if package.has("error"):
+		return _fail(package["error"])
+	files = package["files"]
+	var orientation: Variant = preset.get(ORIENTATION_OPTION)
+	var settings: Dictionary = {} # Only what is filled in: these replace values in an existing project.
+	if not _text_option(preset, NAME_OPTION).is_empty():
+		settings["projectname"] = _text_option(preset, NAME_OPTION)
+	if not _text_option(preset, APP_ID_OPTION).is_empty():
+		settings["appid"] = _text_option(preset, APP_ID_OPTION)
+	var defaults := settings.duplicate()
+	var project_name := str(ProjectSettings.get_setting("application/config/name", "")).strip_edges().left(64)
+	if not settings.has("projectname") and not project_name.is_empty():
+		defaults["projectname"] = project_name
+	files[PackageWriter.GAME_CONFIG] = PackageWriter.edit_json(files[PackageWriter.GAME_CONFIG], {"deviceOrientation": ORIENTATIONS[0 if orientation == null else orientation]})
+	files[PackageWriter.PROJECT_CONFIG] = PackageWriter.edit_project_config(files[PackageWriter.PROJECT_CONFIG], defaults)
+	if files[PackageWriter.GAME_CONFIG].is_empty() or files[PackageWriter.PROJECT_CONFIG].is_empty():
+		return _fail("The addon runtime template has an invalid configuration file.")
+	var total_bytes := 0
+	for bytes: PackedByteArray in files.values():
+		total_bytes += bytes.size()
+	var warnings := reader.warnings + model.warnings
+	var max_size: Variant = preset.get(MAX_SIZE_OPTION)
+	var max_mib: float = MAIN_PACKAGE_MIB if max_size == null else max_size
+	var size_mib := total_bytes / 1048576.0
+	if size_mib > max_mib:
+		return _fail("The project is %.2f MiB; Package > Max Size allows %.2f MiB. The model takes %.2f MiB." % [size_mib, max_mib, model.glb.size() / 1048576.0])
+	if size_mib > MAIN_PACKAGE_MIB:
+		warnings.append("The project is %.2f MiB. WeChat allows 4 MiB without subpackages, so it cannot be uploaded yet." % size_mib)
+	var write_error: String = PackageWriter.write_zip(output, files) if as_zip else PackageWriter.write_directory(output, files, settings)
+	if not write_error.is_empty():
+		return _fail(write_error)
+	if not as_zip:
+		warnings.append_array(PackageWriter.overridden_settings(output, settings))
+	for warning in warnings:
+		add_message(EXPORT_MESSAGE_WARNING, "WeChat Lite", warning)
+		print("WeChat Lite warning: " + warning)
+	add_message(EXPORT_MESSAGE_INFO, "WeChat Lite", "Exported WeChat mini game %s: %s" % ["ZIP" if as_zip else "project folder", output])
+	print("WeChat Lite exported: %s" % output)
 	return OK
 
-func _verify_zip(path: String, expected: Dictionary) -> Error:
-	var reader := ZIPReader.new()
-	var err := reader.open(path)
-	if err != OK:
-		return err
-	var names := reader.get_files()
-	var seen: Dictionary = {}
-	for filename: String in names:
-		# ZIPPacker writes the fixed assets/ directory entry automatically.
-		if filename == "assets/":
-			continue
-		if not expected.has(filename) or seen.has(filename) or reader.read_file(filename) != expected[filename]:
-			reader.close()
-			push_error("Unexpected, duplicate, or differing ZIP entry: %s" % filename)
-			return ERR_INVALID_DATA
-		seen[filename] = true
-	if seen.size() != expected.size():
-		reader.close()
-		return ERR_INVALID_DATA
-	return reader.close()
-
-func _make_contract(glb: PackedByteArray) -> Dictionary:
-	if glb.size() < 20 or glb.decode_u32(0) != 0x46546c67 or glb.decode_u32(4) != 2 or glb.decode_u32(8) != glb.size():
-		return {"error": "GLB header is missing or invalid."}
-	var chunk_size := glb.decode_u32(12)
-	if glb.decode_u32(16) != 0x4e4f534a or chunk_size > glb.size() - 20:
-		return {"error": "GLB JSON chunk is missing or invalid."}
-	var parsed: Variant = JSON.parse_string(glb.slice(20, 20 + chunk_size).get_string_from_utf8())
-	if not parsed is Dictionary:
-		return {"error": "Unable to read generated GLB JSON."}
-	var data: Dictionary = parsed
-	var nodes: Array = data.get("nodes", [])
-	var animations: Array = data.get("animations", [])
-	if not data.get("images", []).is_empty() or not data.get("textures", []).is_empty():
-		return {"error": "M0 requires untextured GLB; texture loading is a separate milestone."}
-	for required_extension: String in data.get("extensionsRequired", []):
-		if required_extension != "KHR_lights_punctual":
-			return {"error": "M0 does not support required glTF extension %s." % required_extension}
-	var lights: Array = data.get("extensions", {}).get("KHR_lights_punctual", {}).get("lights", [])
-	if lights.size() != 1 or lights[0].get("type") != "directional":
-		return {"error": "Expected exactly one directional KHR_lights_punctual light in GLB."}
-	var target_index := -1
-	var camera_index := -1
-	var light_index := -1
-	for i in nodes.size():
-		var node: Dictionary = nodes[i]
-		if node.get("extras", {}).get("lite_id", "") == META_ID:
-			if target_index != -1:
-				return {"error": "Duplicate lite_id in generated GLB."}
-			target_index = i
-		if node.has("camera"):
-			if camera_index != -1:
-				return {"error": "Generated GLB must contain exactly one camera."}
-			camera_index = i
-		if node.get("extensions", {}).has("KHR_lights_punctual"):
-			if light_index != -1 or node["extensions"]["KHR_lights_punctual"].get("light", -1) != 0:
-				return {"error": "Invalid or duplicate light node in generated GLB."}
-			light_index = i
-	if target_index == -1 or camera_index == -1 or light_index == -1:
-		return {"error": "Target lite_id, light or camera was lost in glTF export."}
-	var target_name: String = nodes[target_index].get("name", "")
-	var camera_name: String = nodes[camera_index].get("name", "")
-	if target_name.is_empty() or camera_name != CAMERA_NAME:
-		return {"error": "Generated GLB requires a named target plus Cam."}
-	if _name_count(nodes, target_name) != 1 or _name_count(nodes, camera_name) != 1:
-		return {"error": "Exported target/camera names are not unique."}
-	if animations.size() != 1 or animations[0].get("name", "") != CLIP_NAME:
-		return {"error": "Generated GLB must contain one uniquely named Nod clip."}
-	var target_subtree: Dictionary = {}
-	var queue: Array[int] = [target_index]
-	var interactive_mesh_count := 0
-	while not queue.is_empty():
-		var index: int = queue.pop_back()
-		if index < 0 or index >= nodes.size() or target_subtree.has(index):
-			return {"error": "Invalid generated node hierarchy."}
-		target_subtree[index] = true
-		if nodes[index].has("mesh"):
-			interactive_mesh_count += 1
-		for child: Variant in nodes[index].get("children", []):
-			queue.append(int(child))
-	if target_subtree.has(camera_index) or target_subtree.has(light_index):
-		return {"error": "Cam and directional light must not be inside the interactive target subtree."}
-	if interactive_mesh_count == 0:
-		return {"error": "The exported robot target has no mesh to tap."}
-	var channels: Array = animations[0].get("channels", [])
-	if channels.is_empty():
-		return {"error": "Nod clip has no animation channels."}
-	for channel: Dictionary in channels:
-		var target: Dictionary = channel.get("target", {})
-		if target.get("path") != "rotation" or not target_subtree.has(int(target.get("node", -1))):
-			return {"error": "Nod must affect only rotation under the target subtree."}
-	return {"scene": {
-		"schemaVersion": 1,
-		"runtimeVersion": "0.1.0",
-		"entryScene": "robot",
-		"models": [{"id": "robot", "file": MODEL_FILE, "targetNode": target_name}],
-		"camera": {"model": "robot", "node": camera_name},
-		"ambientLight": {"color": [1, 1, 1], "intensity": 0.7},
-		"clips": [{"id": "nod", "model": "robot", "name": CLIP_NAME, "loop": "none"}],
-		"interactions": [{"event": "tap", "target": "robot", "action": {"type": "playClip", "clip": "nod"}}],
-	}}
-
-func _name_count(nodes: Array, node_name: String) -> int:
-	var count := 0
-	for node: Dictionary in nodes:
-		if node.get("name", "") == node_name:
-			count += 1
-	return count
+func _fail_all(issues: PackedStringArray) -> Error:
+	for issue in issues:
+		add_message(EXPORT_MESSAGE_ERROR, "WeChat Lite", issue)
+	push_error("WeChat Lite: %d problem(s) in the scene:\n- %s" % [issues.size(), "\n- ".join(issues)])
+	return ERR_INVALID_DATA
 
 func _fail(message: String, error: Error = FAILED) -> Error:
 	add_message(EXPORT_MESSAGE_ERROR, "WeChat Lite", message)
-	push_error("WeChat Lite M0: " + message)
+	push_error("WeChat Lite: " + message)
 	return error

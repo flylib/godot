@@ -1,0 +1,191 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://models/bot.glb" id="1"]
+[ext_resource type="Script" path="res://addons/wechat_lite/lite_interaction.gd" id="2"]
+
+[sub_resource type="Environment" id="env"]
+background_mode = 1
+background_color = Color(0.75, 0.85, 0.95, 1)
+ambient_light_source = 2
+ambient_light_color = Color(1, 0.95, 0.9, 1)
+ambient_light_energy = 0.4
+
+[sub_resource type="StandardMaterial3D" id="gold"]
+albedo_color = Color(0.95, 0.75, 0.2, 1)
+metallic = 0.1
+roughness = 0.4
+
+[sub_resource type="StandardMaterial3D" id="glow"]
+albedo_color = Color(0.2, 0.2, 0.2, 1)
+emission_enabled = true
+emission = Color(0.1, 0.8, 0.3, 1)
+emission_energy_multiplier = 1.5
+
+[sub_resource type="StandardMaterial3D" id="flat"]
+shading_mode = 0
+albedo_color = Color(0.3, 0.6, 0.3, 1)
+
+[sub_resource type="StandardMaterial3D" id="glass"]
+transparency = 1
+albedo_color = Color(0.9, 0.2, 0.3, 0.5)
+
+[sub_resource type="StandardMaterial3D" id="leaf"]
+transparency = 2
+alpha_scissor_threshold = 0.4
+cull_mode = 2
+albedo_color = Color(0.4, 0.7, 0.3, 1)
+
+[sub_resource type="CylinderMesh" id="coin"]
+top_radius = 0.35
+bottom_radius = 0.35
+height = 0.08
+
+[sub_resource type="BoxMesh" id="lift"]
+size = Vector3(0.4, 0.4, 0.4)
+
+[sub_resource type="PlaneMesh" id="floor"]
+size = Vector2(8, 8)
+
+[sub_resource type="SphereMesh" id="ball"]
+radius = 0.25
+height = 0.5
+
+[sub_resource type="Animation" id="spin"]
+length = 2.0
+loop_mode = 1
+tracks/0/type = "value"
+tracks/0/path = NodePath("Coin_01:rotation")
+tracks/0/interp = 1
+tracks/0/keys = {"times": PackedFloat32Array(0, 2), "transitions": PackedFloat32Array(1, 1), "update": 0, "values": [Vector3(1.5708, 0, 0), Vector3(1.5708, 6.28319, 0)]}
+
+[sub_resource type="Animation" id="short_loop"]
+length = 1.0
+loop_mode = 1
+tracks/0/type = "value"
+tracks/0/path = NodePath("升降台/Lift:position")
+tracks/0/interp = 1
+tracks/0/keys = {"times": PackedFloat32Array(0, 0.6), "transitions": PackedFloat32Array(1, 1), "update": 0, "values": [Vector3(0, 0, 0), Vector3(0, 0.5, 0)]}
+
+[sub_resource type="Animation" id="bounce"]
+length = 0.8
+loop_mode = 2
+tracks/0/type = "position_3d"
+tracks/0/path = NodePath("升降台/Lift")
+tracks/0/interp = 2
+tracks/0/keys = PackedFloat32Array(0, 1, 0, 0, 0, 0.3, 1, 0, 0.6, 0, 0.8, 1, 0.3, 0.2, 0)
+tracks/1/type = "scale_3d"
+tracks/1/path = NodePath("升降台/Lift")
+tracks/1/interp = 1
+tracks/1/keys = PackedFloat32Array(0, 1, 1, 1, 1, 0.8, 1, 1.4, 0.7, 1)
+
+[sub_resource type="Animation" id="steps"]
+length = 1.0
+tracks/0/type = "value"
+tracks/0/path = NodePath("升降台/Lift:rotation_degrees")
+tracks/0/interp = 1
+tracks/0/keys = {"times": PackedFloat32Array(0, 0.4, 0.8), "transitions": PackedFloat32Array(1, 1, 1), "update": 1, "values": [Vector3(0, 0, 0), Vector3(0, 0, 40), Vector3(30, 60, 0)]}
+tracks/1/type = "value"
+tracks/1/path = NodePath("Secret:position")
+tracks/1/interp = 1
+tracks/1/keys = {"times": PackedFloat32Array(0), "transitions": PackedFloat32Array(1), "update": 0, "values": [Vector3(0, 0, 0)]}
+
+[sub_resource type="Animation" id="reset"]
+length = 0.001
+tracks/0/type = "value"
+tracks/0/path = NodePath("Coin_01:rotation")
+tracks/0/interp = 1
+tracks/0/keys = {"times": PackedFloat32Array(0), "transitions": PackedFloat32Array(1), "update": 0, "values": [Vector3(1.5708, 0, 0)]}
+
+[sub_resource type="AnimationLibrary" id="props"]
+_data = {&"RESET": SubResource("reset"), &"short_loop": SubResource("short_loop"), &"spin": SubResource("spin"), &"steps": SubResource("steps")}
+
+[sub_resource type="AnimationLibrary" id="extra"]
+_data = {&"bounce": SubResource("bounce")}
+
+[node name="Showcase" type="Node3D"]
+
+[node name="Sky" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-50, 30, 0)
+light_energy = 0.7
+
+[node name="Lamp" type="OmniLight3D" parent="."]
+position = Vector3(0, 2.5, 1.5)
+omni_range = 6.0
+omni_attenuation = 2.0
+light_energy = 0.5
+
+[node name="Camera3D" type="Camera3D" parent="."]
+position = Vector3(0, 1.4, 6.5)
+fov = 50.0
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+mesh = SubResource("floor")
+surface_material_override/0 = SubResource("flat")
+
+[node name="BotLeft" parent="." instance=ExtResource("1")]
+position = Vector3(-0.9, 0, 0)
+metadata/extras = {"lite_id": "bot_left"}
+
+[node name="Tap" type="Node" parent="BotLeft"]
+script = ExtResource("2")
+clip = &"Nod"
+
+[node name="BotRight" parent="." instance=ExtResource("1")]
+position = Vector3(0.9, 0, 0)
+rotation_degrees = Vector3(0, -25, 0)
+metadata/extras = {"lite_id": "bot_right"}
+
+[node name="Tap" type="Node" parent="BotRight"]
+script = ExtResource("2")
+clip = &"Nod"
+
+[node name="Coin_01" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.4, 0)
+rotation = Vector3(1.5708, 0, 0)
+mesh = SubResource("coin")
+surface_material_override/0 = SubResource("gold")
+metadata/extras = {"lite_id": "coin"}
+
+[node name="Tap" type="Node" parent="Coin_01"]
+script = ExtResource("2")
+clip = &"extra/bounce"
+
+[node name="升降台" type="Node3D" parent="."]
+position = Vector3(0, 0.25, 1)
+
+[node name="Lift" type="MeshInstance3D" parent="升降台"]
+mesh = SubResource("lift")
+metadata/extras = {"lite_id": "lift"}
+
+[node name="Ball" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.9, -0.5)
+mesh = SubResource("ball")
+material_override = SubResource("glow")
+
+[node name="Glass" type="MeshInstance3D" parent="."]
+position = Vector3(-1.1, 2.3, 0)
+mesh = SubResource("lift")
+material_override = SubResource("glass")
+
+[node name="Leaf" type="MeshInstance3D" parent="."]
+position = Vector3(1.1, 2.3, 0)
+mesh = SubResource("lift")
+material_override = SubResource("leaf")
+
+[node name="Spot" type="SpotLight3D" parent="."]
+position = Vector3(1.1, 2.3, 3)
+light_energy = 4.0
+spot_range = 6.0
+spot_attenuation = 2.0
+spot_angle = 12.0
+
+[node name="Secret" type="MeshInstance3D" parent="."]
+visible = false
+mesh = SubResource("ball")
+
+[node name="Props" type="AnimationPlayer" parent="."]
+libraries = {&"": SubResource("props"), &"extra": SubResource("extra")}
+autoplay = "spin"

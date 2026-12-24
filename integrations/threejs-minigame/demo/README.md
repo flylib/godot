@@ -1,6 +1,6 @@
-# Godot → Three.js / WeChat Lite (M0)
+# Godot → Three.js / WeChat Lite（M1a）
 
-此 demo 验证 Godot EditorExportPlatform 插件可独立于完整 Web/WASM/PCK 模式输出轻量场景包。不修改引擎内核、现有 Web exporter 或模板。
+此 demo 验证 Godot EditorExportPlatform 插件可独立于完整 Web/WASM/PCK 模式直接输出可导入微信开发者工具的小游戏工程。导出时不需要 Node。不修改引擎内核、现有 Web exporter 或模板。
 
 ## 使用
 
@@ -11,36 +11,95 @@ cd /Volumes/space/godot-threejs-m0/integrations/threejs-minigame/demo
 python3 tests/test_export.py --godot /Volumes/space/godot/bin/godot.macos.editor.arm64
 ```
 
-测试脚本只在临时目录复制工程、导入、进行真实预设导出、修改局部变换、拒绝多个负例并停用再启用插件。验证 GLB 相机/光源/动画、manifest 哈希与失败不产生输出。可加 `--artifact /tmp/new-content.zip` 保存通过的内容 ZIP（文件必须不存在）。
+测试只在临时目录的工程副本中运行，分 8 组并行（约 55 秒）：内容与重复导出、场景反例、每类不支持内容的反例、目录导出与安全更新、输出位置反例、预设字段、编辑器操作（导出面板、预设丢失与恢复、Web 资源包）、含骨骼模型的 showcase 场景。`--only 组名` 只跑一组，如 `--only editor`。`--artifact 新文件.zip` 保存导出的 ZIP，`--project-artifact 新目录` 保存机器人工程，`--showcase-artifact 新目录` 保存 showcase 工程和 Godot 参考姿势（供 `runtime/scripts/test-real.mjs` 对照）。
 
-手动运行：
+## 导出
+
+在编辑器中：启用插件，项目 → 导出 → WeChat Lite M0 → 导出项目，然后选一种：
+
+- **`.json`：导出工程目录（日常用这个）。** 进入一个空目录直接保存。文件名不重要，插件只使用所在目录，不会生成你输入的那个文件。
+- **`.zip`：同样内容的压缩包**，用于归档和 CI。已存在的 ZIP 不会被覆盖。
+
+命令行：
 
 ```sh
 GODOT=/Volumes/space/godot/bin/godot.macos.editor.arm64
 WORK=$(mktemp -d)
 cp -R . "$WORK/project"
+mkdir "$WORK/wechat"
 "$GODOT" --headless --path "$WORK/project" --editor --import
-"$GODOT" --headless --path "$WORK/project" --export-release "WeChat Lite M0" "$WORK/content.zip"
-unzip -l "$WORK/content.zip"
+"$GODOT" --headless --path "$WORK/project" --export-release "WeChat Lite M0" "$WORK/wechat/project.config.json"
 ```
 
-在 editor 打开临时副本 `project.godot`，启用项目插件 `WeChat Lite M0`，项目 → 导出 → WeChat Lite M0 → 导出项目，输出新的 ZIP。不要使用标准导出 PCK/ZIP 或补丁按钮（本目标明确拒绝）。选择已保存的入口场景，不依赖当前正在编辑的场景。
+然后在微信开发者工具「小游戏」页导入该目录。相对路径以 Godot 工程目录为准；输出必须在工程目录之外。不要使用标准的导出 PCK/ZIP 或补丁按钮（本目标明确拒绝）。导出的是已保存的入口场景，与当前正在编辑的场景无关。
 
-## 内容包
+### 预设字段
+
+| 字段 | 留空或默认 | 说明 |
+| --- | --- | --- |
+| Scene > Entry | 工程的主场景 | 已保存的 `.tscn` |
+| Project > Name | 首次导出用 Godot 工程名，之后不改 | 单行，最多 64 个字符 |
+| Project > App ID | 首次导出用开发者工具的小游戏游客号，之后不改 | `wx` 加 16 位小写十六进制 |
+| Project > Orientation | Portrait（竖屏） | 每次导出都写入 `game.json` |
+| Package > Max Size | 4 MiB | 整个工程超过就拒绝导出；最大可设 20 MiB。微信不分包的上限是 4 MiB，调高后仍会警告 |
+
+填错时，导出面板会显示原因并禁用「导出项目」；命令行一次列出全部错误，退出码非零。
+
+预设保存在 `export_presets.cfg`，请提交到 Git：停用插件后保存预设，会丢失本平台的预设。丢失后先启用插件，再从 Git 恢复该文件并重开工程。
+
+### 再次导出到同一目录
+
+- 只替换内容有变化的文件，开发者工具会自动刷新。
+- `.wechat-lite.json` 记录插件写出的文件。没有它的非空目录会被拒绝。
+- `project.config.json` 只在首次导出时生成，因为开发者工具会改写它。之后只更新预设里填写了的项目名和 AppID，其他内容和格式不动。想恢复默认就删掉它再导出。
+- `project.private.config.json` 和其他文件从不改动。它的优先级高于 `project.config.json`，如果其中的项目名或 AppID 与预设不同，导出时会警告。
+- 插件写出的文件如果被手工改过，导出会停止并列出文件名。删掉这些文件再导出即可恢复。
+- 中途失败会恢复上一次的结果。如果进程被强制结束，下次导出可能提示文件被改过，同样删掉列出的文件再导出。
+
+## 工程内容
 
 ```
-content.zip
-├── scene.json         # schemaVersion=1 / runtimeVersion=0.1.0
-├── assets/robot.glb    # Robot、Cam、KHR_lights_punctual KeyLight、Nod
-└── manifest.json      # scene+GLB bytes / SHA-256，不含自身
+wechat/
+├── game.js / game.json / THREE-LICENSE.txt   # 来自 addons/wechat_lite/template
+├── project.config.json                       # 首次生成
+├── scene.json          # schemaVersion=2 / runtimeVersion=0.2.0
+├── assets/main.glb     # 整个场景
+├── manifest.json       # scene+GLB bytes / SHA-256，不含自身
+└── .wechat-lite.json   # 导出清单，用于安全更新
 ```
 
-- `targetNode` 从生成的 GLB `extras.lite_id=robot` 回读实际唯一节点名。JSON 只引用相机，声明独立 ambientLight、非循环 Nod 和 tap→playClip；不会重复 GLB 的方向光。
-- ZIP 暂存于输出同目录，回读逐文件确认后改名。拒绝已有输出、无效或超过 1 MiB 解压资源的内容；1 MiB 是本测试预算，不是微信平台限额。
-- 内容 ZIP 不含完整 Three.js 运行时或 WASM/PCK；结合 runtime 轨道生成微信开发者工具工程。
+- 模型超过 8 MiB 会拒绝；整个工程的上限见预设字段。
+- `template/` 是预构建的 runtime，由 `runtime/` 中的 `npm run pack-template` 生成并提交到 Git。不要手工修改；改了 runtime 源码后必须重新生成，`npm test` 会检查是否一致。
+
+## 点击播放动画
+
+1. 在要点击的节点下添加子节点 `LiteInteraction`。父节点就是点击目标，须是 Node3D 或 MeshInstance3D，自身或子节点里有网格。
+2. 在 Inspector 的 Clip 填动画名，如 `Nod`；动画库里的写 `库名/动画名`。
+3. 只有多个 AnimationPlayer 有同名动画、又无法判断是哪个时，才需要设置 Player。目标节点内部的播放器优先。
+
+每个目标一个点击。前面的物体会挡住后面的。同一个 AnimationPlayer 一次只播一个动画；播完停在最后一帧；设为自动播放的动画会在开始时播放。
 
 ## 支持范围
 
-仅支持可信的无贴图 M0 fixture：Node3D、MeshInstance3D（BoxMesh / StandardMaterial3D）、一个 Camera3D、一个 DirectionalLight3D、一个 AnimationPlayer（Nod 线性 rotation_3d tracks）。节点、内嵌资源属性有白名单。未知节点/属性/资源、外部资源、脚本、嵌套/继承场景、信号、Call Method 动画轨、缺失 Nod 和重复 ID 明确报错。不自动翻译 GDScript，不宣称是任意 Godot 项目的安全沙箱。已保存入口先预检后离线实例化，不加入 SceneTree。
+场景有问题时会一次列出全部问题和节点路径，不输出文件。场景引用的文件不存在时，先单独列出缺失的文件。
 
-CLI 验收不等于微信真机验证、纹理适配、性能结论、过审或标准 Web 模板回归。
+| 类别 | 支持 | 拒绝 |
+| --- | --- | --- |
+| 节点 | Node3D、MeshInstance3D、Skeleton3D、BoneAttachment3D、相机、三种灯、AnimationPlayer、WorldEnvironment；嵌套场景和导入的 GLB；节点名不限 | 其他类型、LiteInteraction 以外的脚本、信号连接 |
+| 材质 | 无贴图的 StandardMaterial3D：颜色、金属度、粗糙度、自发光、透明、双面、无光照、顶点色 | **贴图**、ShaderMaterial、其他材质效果 |
+| 网格 | 基础网格、导入的网格、骨骼蒙皮（每顶点 4 个权重） | 形变（blend shape）、8 个权重 |
+| 动画 | 位移、旋转、缩放；不循环、循环、往返；自动播放 | 方法调用等其他轨道、压缩轨道、Speed Scale、Next |
+| 相机和灯 | 一个透视相机（多个时只能有一个开启 Current）；方向光、点光源、聚光灯 | 正交相机、阴影、投影贴图 |
+| 环境 | 背景：默认清屏色或纯色；环境光：纯色 | 天空背景、天空环境光 |
+
+会给出警告但仍导出：
+
+- 隐藏的节点不导出。
+- 没有 WorldEnvironment 时没有环境光，背光面是黑的，与 Godot 运行时一致（编辑器视口有预览光，看起来会更亮）。
+- 辉光、雾、色调映射等环境效果被忽略。
+- 点光源和聚光灯固定按平方反比衰减。把 Godot 中的 Attenuation 设为 2，两边效果才一致。
+- 同一网格的多个实例会各存一份，重复较多时提示大小。
+
+画面按项目所选渲染器换算，已与 Compatibility 渲染器做过截图对照，接近但不保证像素一致。需要固定的节点标识时，可在节点元数据 `extras` 中写 `{"lite_id": "名称"}`，否则按节点路径自动生成。
+
+检查只针对兼容性，不是安全沙箱，只导出你信任的工程。CLI 测试不等于真机验证、性能结论、过审或标准 Web 模板回归。

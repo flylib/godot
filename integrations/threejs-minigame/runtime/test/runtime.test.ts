@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decodeUtf8, installAbortController, installTextDecoder, inspectGLB, parseManifest, parseScene, verifyManifestScene, localPath } from "../src/contract";
 import { createTapRecognizer, createWechatHost, ndc } from "../src/platform-wechat";
-import { loadLiteScene } from "../src/model";
+import { findByLiteId, loadLiteScene } from "../src/model";
 import { fixture } from "./fixture.mjs";
 import projectConfig from "../template/project.config.json";
 import gameConfig from "../template/game.json";
@@ -23,12 +23,17 @@ test("scene/manifest contract rejects unsupported schema, path traversal, duplic
   assert.throws(()=>parseScene({...spec,runtimeVersion:"unknown"}));
   assert.throws(()=>parseScene({...spec,models:[...spec.models,...spec.models]}));
   assert.throws(()=>parseScene({...spec,script:"bad.js"}));
+  assert.throws(()=>parseScene({...spec,schemaVersion:1}),/export again/);
   assert.throws(()=>parseScene({...spec,clips:[{...spec.clips[0],loop:"forever"}]}));
+  assert.throws(()=>parseScene({...spec,background:[0,0,2]}));
+  assert.throws(()=>parseScene({...spec,interactions:[{...spec.interactions[0],action:{type:"playClip",clip:"other"}}]}));
+  assert.throws(()=>parseScene({...spec,clips:[{...spec.clips[0],autoplay:true},{...spec.clips[0],id:"b",name:"B",autoplay:true}]}),/autoplay/);
+  parseScene({...spec,clips:[],interactions:[]}); // a scene to look at is valid
   assert.throws(()=>verifyManifestScene({...manifest,files:manifest.files.slice(0,1)},parseScene(spec)));
 });
 test("GLB validator rejects invalid header and unsupported textures/URI", () => {
   const {map} = fixture();
-  const b=arrayBuffer(map["assets/robot.glb"]);
+  const b=arrayBuffer(map["assets/main.glb"]);
   assert.equal(inspectGLB(b).asset.version,"2.0");
   assert.throws(()=>inspectGLB(b.slice(0,50)));
   // Rewrite JSON with an external image URI and update GLB header/chunk lengths.
@@ -39,7 +44,7 @@ test("GLB validator rejects invalid header and unsupported textures/URI", () => 
   assert.throws(()=>inspectGLB(arrayBuffer(bad)),/textured GLB unsupported/);
 });
 test("Godot single-root marker is permitted only as optional, valid single-root marker",()=>{
-  const {map}=fixture();const b=arrayBuffer(map["assets/robot.glb"]); const n=new DataView(b).getUint32(12,true);
+  const {map}=fixture();const b=arrayBuffer(map["assets/main.glb"]); const n=new DataView(b).getUint32(12,true);
   function patch(json:any) {
     const raw=Buffer.from(JSON.stringify(json)), data=Buffer.concat([raw,Buffer.alloc((4-raw.length%4)%4,32)]);
     const header=Buffer.from(b.slice(0,20));header.writeUInt32LE(data.length,12);
@@ -68,10 +73,10 @@ test("WeChat host capability failure is explicit; local PNG/FS are isolated", as
   const data=new Uint8Array([1,2,3]).buffer;
   const good:any={createCanvas:()=>({getContext:()=>({texImage3D(){},createVertexArray(){},drawBuffers(){}})}),
     getWindowInfo:()=>({windowWidth:300,windowHeight:500,pixelRatio:3}),
-    getFileSystemManager:()=>({readFile({filePath,success}:any){assert.equal(filePath,"assets/robot.glb");success({data})}}),
+    getFileSystemManager:()=>({readFile({filePath,success}:any){assert.equal(filePath,"assets/main.glb");success({data})}}),
     createImage:()=>({width:2,height:2,set src(v){assert.equal(v,"assets/probe.png");queueMicrotask(()=>this.onload?.())}})};
   const h=createWechatHost(good,{requestAnimationFrame(){return 1},cancelAnimationFrame(){}});
-  assert.equal(await h.readBytes("assets/robot.glb"),data);assert.equal((await h.readImage("assets/probe.png")).width,2);
+  assert.equal(await h.readBytes("assets/main.glb"),data);assert.equal((await h.readImage("assets/probe.png")).width,2);
   await assert.rejects(()=>Promise.resolve().then(()=>h.readImage("https://example.org/a.png")));
   assert.equal(h.size().dpr,2);
 });
@@ -79,7 +84,8 @@ test("real GLTFLoader parses synthetic GLB, raycast plays Nod and mixer changes 
   const {map}=fixture();
   const scene=await loadLiteScene(async path=>arrayBuffer(map[path]));
   try {
-    const robot=scene.models.get("robot")!.target;
+    const robot=findByLiteId(scene.scene,"robot");
+    assert.equal(robot.name,"Left_Arm01"); // three.js renamed it; lite_id still finds it
     assert.equal(scene.tap(2,2),null);
     assert.equal(scene.tap(0,0),"nod");scene.update(0.5);
     assert.ok(robot.position.y>0.1 && robot.position.y<0.2);
@@ -106,4 +112,41 @@ test("GLB loads on a host without AbortController (WeChat Mini Game)", async () 
     c.abort("stop"); c.abort("again");
     assert.deepEqual(c.signal, { aborted: true, reason: "stop" });
   } finally { host.AbortController = original; }
+});
+const twoClips = (loop: string, autoplay: boolean) => fixture((gltf: any, spec: any) => {
+  gltf.animations.push({ ...gltf.animations[0], name: "Idle" });
+  spec.clips.push({ id: "idle", model: "main", name: "Idle", player: "p", loop, autoplay });
+});
+const load = ({ map }: any) => loadLiteScene(async path => arrayBuffer(map[path]));
+test("loop modes match Godot, and a finished clip keeps its last pose", async () => {
+  const y = async (loop: string, seconds: number) => {
+    const scene = await load(twoClips(loop, true));
+    try { scene.update(seconds); return findByLiteId(scene.scene, "robot").position.y; } finally { scene.dispose(); }
+  };
+  const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, a + " != " + b);
+  near(await y("none", 1.25), 0.3); near(await y("linear", 1.25), 0.075); near(await y("pingpong", 1.25), 0.225);
+});
+test("one animation at a time per player; other players keep going", async () => {
+  const scene = await load(twoClips("linear", true));
+  try {
+    assert.ok(scene.actions.get("idle").isRunning());
+    scene.tap(0, 0);
+    assert.ok(scene.actions.get("nod").isRunning() && !scene.actions.get("idle").isRunning());
+  } finally { scene.dispose(); }
+  const data = twoClips("linear", true);
+  const spec = JSON.parse(data.map["scene.json"].toString()); spec.clips[1].player = "other";
+  const bytes = Buffer.from(JSON.stringify(spec)), manifest = JSON.parse(data.map["manifest.json"].toString());
+  manifest.files.find((f: any) => f.path === "scene.json").bytes = bytes.length;
+  const both = await load({ map: { ...data.map, "scene.json": bytes, "manifest.json": Buffer.from(JSON.stringify(manifest)) } });
+  try { both.tap(0, 0); assert.ok(both.actions.get("nod").isRunning() && both.actions.get("idle").isRunning()); } finally { both.dispose(); }
+});
+test("an object in front blocks the tap target behind it", async () => {
+  const scene = await load(fixture((gltf: any) => {
+    gltf.nodes.push({ name: "Wall", mesh: 0, translation: [0, 0, 1] }); gltf.scenes[0].nodes.push(2);
+  }));
+  try { assert.equal(scene.tap(0, 0), null); } finally { scene.dispose(); }
+});
+test("a missing or repeated lite_id is an error", async () => {
+  await assert.rejects(load(fixture((gltf: any) => { delete gltf.nodes[0].extras; })), /lite_id robot; found 0/);
+  await assert.rejects(load(fixture((gltf: any) => { gltf.nodes[1].extras.lite_id = "robot"; })), /lite_id/);
 });

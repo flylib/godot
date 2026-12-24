@@ -1,4 +1,6 @@
-# Godot Lite · 微信小游戏 Three.js runtime M0
+# Godot Lite · 微信小游戏 Three.js runtime
+
+> 当前为 0.2.0（场景 JSON v2，与插件一起发布，不读 v1）。下文标有 M0 或日期的小节是历史记录，其中的 schemaVersion=1、`robot.glb`、哈希和大小不再适用。
 
 本目录是原生微信小游戏输出的独立 TypeScript 运行时。Godot 编辑器插件在相邻的 ../demo 中呈现和导出 3D 内容；运行时不修改 Godot 内核或完整 Web/WASM/PCK 导出流程。轻量包不含 Godot WASM/PCK、网络请求、登录、下载执行 JS、第三方服务或贴图/压缩解码器。
 
@@ -13,17 +15,32 @@ npm run build:primitive
 npm run build:texture
 ```
 
+### 随插件分发的 runtime
+
+`npm run pack-template` 把 runtime 预构建到 `../demo/addons/wechat_lite/template/`，Godot 导出时直接使用，不需要 Node。修改 `src/` 或 `template/` 后必须重新运行并提交结果；`npm test` 会重新构建并比对，不一致就失败。
+
+检查 Godot 直接导出的工程目录（参数是路径，不是 dist 名称）：
+
+```sh
+npm run smoke -- /绝对路径/wechat
+node scripts/test-real.mjs /绝对路径/wechat
+```
+
+`smoke` 加 `--image 文件.png` 可保存场景第一帧，用来和 Godot 画面对照。`test-real.mjs` 检查相机、灯光和每个点击目标；旁边有 `<目录>.poses.json`（由 demo 测试的 `--showcase-artifact` 生成）时，还会逐点对照 Godot 中的动画位置。
+
+### 手动组装（primitive / texture 真机测试包，以及对照用）
+
 请从相邻 demo 的真实 Godot 导出预设获取 content.zip，只解压自己生成的可信 ZIP 到新的目录。以下路径为例：
 
 ```sh
 mkdir -p dist/content
 unzip /tmp/content.zip -d dist/content
 npm run build -- --fixture dist/content --name robot
-node scripts/test-real.mjs dist/content 1
+node scripts/test-real.mjs dist/content
 npm run smoke -- robot
 ```
 
-Godot 加灯光版是本阶段最终 fixture：schemaVersion=1，runtimeVersion=0.1.0，唯一 Robot/Cam/KeyLight 和非循环 Nod，tap → playClip。manifest.json 包含 scene.json 和 assets/robot.glb 的 SHA-256 / 解压字节数。构建根据 manifest 一一读取并校验长度/哈希、拒绝目录穿越/外部 URI、检查 GLB 2.0 和指定节点/动画。运行时校验版本、数据字段和长度，仅加载包内静态文件，不将这项构建期 SHA 检查冒充真机签名校验。
+M0 记录：Godot 加灯光版是当时的最终 fixture：schemaVersion=1，runtimeVersion=0.1.0，唯一 Robot/Cam/KeyLight 和非循环 Nod，tap → playClip。manifest.json 包含 scene.json 和 assets/robot.glb 的 SHA-256 / 解压字节数。构建根据 manifest 一一读取并校验长度/哈希、拒绝目录穿越/外部 URI、检查 GLB 2.0 和指定节点/动画。运行时校验版本、数据字段和长度，仅加载包内静态文件，不将这项构建期 SHA 检查冒充真机签名校验。
 
 构建生成独立 dist/<name>/game.js（IIFE）、game.json、project.config.json、THREE-LICENSE.txt 与必要资源；dist/<name>.build-info.json 保存每文件字节数、SHA-256。输出目录已存在就拒绝；再次导出用新的 --name，防止覆盖用户已经导入的工程。node_modules 和 dist 不提交。
 

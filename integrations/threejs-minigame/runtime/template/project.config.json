@@ -1,6 +1,6 @@
 {
-  "description": "Godot Lite Three.js M0 (local Mini Game tourist smoke)",
-  "projectname": "godot-lite-m0-minigame",
+  "description": "Exported by the WeChat Lite addon for Godot",
+  "projectname": "godot-lite-minigame",
   "compileType": "game",
   "miniprogramRoot": "",
   "srcMiniprogramRoot": "",

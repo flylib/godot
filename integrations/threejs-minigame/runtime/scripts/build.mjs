@@ -2,9 +2,8 @@ import { build } from "esbuild";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, copyFile, realpath, lstat, readdir, mkdtemp, rename } from "node:fs/promises";
 import { join, dirname, resolve, relative, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { deflateSync } from "node:zlib";
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { bundleRuntime, root } from "./bundle.mjs";
 const dist = join(root, "dist");
 await mkdir(dist, { recursive: true });
 const options = {};
@@ -25,7 +24,7 @@ try { await lstat(out); throw new Error("output exists; choose a fresh --name: "
 const toolsDir = await mkdtemp(join(dist, ".contract-"));
 const contractPath = join(toolsDir, "contract.mjs");
 await build({ entryPoints: [join(root, "src/contract.ts")], outfile: contractPath, platform: "node", format: "esm", bundle: true });
-const { parseManifest, parseScene, verifyManifestScene, inspectGLB } = await import("file://" + contractPath);
+const { parseManifest, parseScene, verifyManifestScene, inspectGLB, RUNTIME_VERSION } = await import("file://" + contractPath);
 let fixtureFiles = [];
 if (mode === "robot") {
   const fixture = await realpath(resolve(options["--fixture"]));
@@ -46,10 +45,7 @@ if (mode === "robot") {
   const scene = parseScene(JSON.parse(fixtureFiles.find(f => f.path === "scene.json").bytes));
   verifyManifestScene(manifest, scene);
   for (const m of scene.models) {
-    const bytes = fixtureFiles.find(f => f.path === m.file).bytes;
-    const json = inspectGLB(Uint8Array.from(bytes).buffer);
-    const named = [m.targetNode, ...(m.id === scene.camera.model ? [scene.camera.node] : [])];
-    for (const name of named) if ((json.nodes ?? []).filter(n => n.name === name).length !== 1) throw new Error("missing/duplicate GLB node: " + name);
+    const json = inspectGLB(Uint8Array.from(fixtureFiles.find(f => f.path === m.file).bytes).buffer);
     for (const clip of scene.clips.filter(c => c.model === m.id)) if ((json.animations ?? []).filter(a => a.name === clip.name).length !== 1) throw new Error("missing/duplicate GLB animation: " + clip.name);
   }
   fixtureFiles.push({ path: "manifest.json", bytes: manifestBytes });
@@ -79,13 +75,7 @@ for (const f of fixtureFiles) {
   const path = join(stage, f.path);
   await mkdir(dirname(path), { recursive: true }); await writeFile(path, f.bytes);
 }
-await build({
-  entryPoints: [join(root,"src/main.ts")], outfile: join(stage,"game.js"),
-  bundle: true, platform: "browser", format: "iife", target: ["es2020"],
-  minify: true, sourcemap: false, legalComments: "eof",
-  define: { __LITE_MODE__: JSON.stringify(mode) },
-  logLevel: "info"
-});
+await bundleRuntime(join(stage,"game.js"), mode);
 const all = [];
 async function collect(directory) {
   for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a,b)=>a.name.localeCompare(b.name))) {
@@ -99,6 +89,6 @@ async function collect(directory) {
 }
 await collect(stage);
 await rename(stage,out); // publish only complete, verified project
-const info = { mode, project: out, three:"0.188.0", runtime:"0.1.0", files:all, totalBytes: all.reduce((n,f)=>n+f.bytes,0) };
+const info = { mode, project: out, three:"0.188.0", runtime: RUNTIME_VERSION, files:all, totalBytes: all.reduce((n,f)=>n+f.bytes,0) };
 await writeFile(join(dist,name+".build-info.json"),JSON.stringify(info,null,2)+"\n");
 console.log(JSON.stringify(info,null,2));

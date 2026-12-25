@@ -4,6 +4,7 @@ import { createGame, GameCodeError, suggest } from "../src/game";
 import type { Game } from "../src/game-api";
 import { loadLiteScene } from "../src/model";
 import { createPointerTracker } from "../src/platform-wechat";
+import { createUi } from "../src/ui";
 import { fixture } from "./fixture.mjs";
 
 /**
@@ -27,7 +28,7 @@ async function start(edit = (_gltf: any, _spec: any) => {}) {
   });
   const app = await loadLiteScene(async path => Uint8Array.from((map as any)[path]).buffer);
   let restarts = 0;
-  const session = createGame(app, () => ({ width: 300, height: 400 }), () => { restarts++; });
+  const session = createGame(app, () => ({ width: 300, height: 400 }), () => { restarts++; }, createUi(app.spec.ui, () => null));
   return { app, session, game: session.game as Game, restarts: () => restarts, end() { session.dispose(); app.dispose(); } };
 }
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-5, a + " != " + b);

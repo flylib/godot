@@ -16,7 +16,7 @@ import zipfile
 
 NOD = "clip_AnimationPlayer_Nod"
 EXPECTED = {
-    "schemaVersion": 3, "runtimeVersion": "0.3.0", "entryScene": "main",
+    "schemaVersion": 4, "runtimeVersion": "0.4.0", "entryScene": "main",
     "models": [{"id": "main", "file": "assets/main.glb"}],
     "nodes": [
         {"id": "node_Scene", "path": ".", "visible": True},
@@ -33,6 +33,7 @@ EXPECTED = {
     "clips": [{"id": NOD, "model": "main", "name": NOD, "player": "player_AnimationPlayer", "loop": "none", "autoplay": False,
                "source": "Nod", "playerPath": "AnimationPlayer"}],
     "interactions": [{"event": "tap", "target": "robot", "action": {"type": "playClip", "clip": NOD}}],
+    "ui": {"size": [720, 960], "nodes": []},
 }
 
 

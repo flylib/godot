@@ -15,7 +15,8 @@ const gameAt=process.argv.indexOf("--game"); // Run the game code in this folder
 const image=imageAt>0?resolve(process.argv[imageAt+1]):null;
 // Exported projects open in the orientation chosen in the preset.
 const gameConfig=/[\\/]/.test(name)?JSON.parse(await readFile(join(resolve(name),"game.json"),"utf8")):null;
-const size=gameConfig?.deviceOrientation==="landscape"?[480,320]:[320,480];
+const sizeAt=process.argv.indexOf("--size"); // For example 390x844.
+const size=sizeAt>0?process.argv[sizeAt+1].split("x").map(Number):gameConfig?.deviceOrientation==="landscape"?[480,320]:[320,480];
 // Accepts a dist/ build name, or the path of a project exported by the Godot addon.
 const exported=/[\\/]/.test(name);
 if(!exported && !/^[A-Za-z][A-Za-z0-9_-]*$/.test(name))throw new Error("invalid project name");
@@ -79,7 +80,8 @@ function bytes(path){
   return Uint8Array.from(atob(PACKAGE[path]),c=>c.charCodeAt(0)).buffer;
 }
 window.wx={
- createCanvas:()=>canvas, getWindowInfo:()=>({windowWidth:${size[0]},windowHeight:${size[1]},pixelRatio:1}),
+ // Only the first canvas is on screen.
+ createCanvas(){if(this.made)return document.createElement("canvas");this.made=true;return canvas;}, getMenuButtonBoundingClientRect:()=>({}), getWindowInfo:()=>({windowWidth:${size[0]},windowHeight:${size[1]},pixelRatio:1}),
  getFileSystemManager:()=>({readFile({filePath,success,fail}){queueMicrotask(()=>{try{success({data:bytes(filePath)})}catch(e){fail({errMsg:e.message})}})}}),
  createImage(){
    const i=new Image(), setter=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src").set;

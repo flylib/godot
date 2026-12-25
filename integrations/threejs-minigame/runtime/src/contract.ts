@@ -1,12 +1,35 @@
-export const RUNTIME_VERSION = "0.3.0";
+export const RUNTIME_VERSION = "0.4.0";
 export const MAX_FILE_BYTES = 8 * 1024 * 1024;
 export type Loop = "none" | "linear" | "pingpong";
+export type UiBox = { color: number[]; radius: number; border: number; borderColor: number[] };
+export type UiLook = { box: UiBox | null; textColor: number[] };
+export type UiText = {
+  value: string; size: number; lineHeight: number; lineSpacing: number; outline: number; outlineColor: number[];
+  align: "left" | "center" | "right"; valign: "top" | "center" | "bottom"; padding: number[];
+};
+/**
+ * A Godot control. `parent` is an index into `nodes`, or -1 for the whole screen; parents come before their children, and
+ * later nodes are drawn over earlier ones. Sides are left, top, right, bottom. Colors are sRGB with alpha, not linear like in 3D.
+ */
+export type UiNodeSpec = {
+  path: string; type: "box" | "label" | "button"; parent: number; visible: boolean; disabled: boolean;
+  anchors: number[]; offsets: number[];
+  /** Fills the part of its parent that is free of notches and the WeChat menu button, instead of using anchors and offsets. */
+  safeArea: boolean;
+  /** What is behind it, also in 3D, does not get touches. */
+  blocksTouch: boolean;
+  text: UiText | null;
+  /** `pressed` and `disabled` are for buttons only. */
+  looks: { normal: UiLook; pressed: UiLook | null; disabled: UiLook | null };
+};
+/** `size` is the window size that the UI was designed for in Godot. */
+export type UiSpec = { size: number[]; nodes: UiNodeSpec[] };
 /**
  * `nodes[].id`, `camera.node` and `interactions[].target` are `extras.lite_id` values in the GLB, not node names.
  * `nodes[].path`, `clips[].source` and `clips[].playerPath` are what the user sees in Godot. Colors are linear.
  */
 export type SceneSpec = {
-  schemaVersion: 3;
+  schemaVersion: 4;
   runtimeVersion: string;
   entryScene: string;
   models: { id: string; file: string }[];
@@ -16,6 +39,7 @@ export type SceneSpec = {
   ambientLight: { color: number[]; intensity: number };
   clips: { id: string; model: string; name: string; player: string; loop: Loop; autoplay: boolean; source: string; playerPath: string }[];
   interactions: { event: "tap"; target: string; action: { type: "playClip"; clip: string } }[];
+  ui: UiSpec;
 };
 export type Manifest = { schemaVersion: 1; files: { path: string; bytes: number; sha256: string }[] };
 function need(condition: unknown, message: string): asserts condition {
@@ -81,9 +105,57 @@ export function parseManifest(input: unknown): Manifest {
   need(files.reduce((n, f) => n + f.bytes, 0) <= 16 * 1024 * 1024, "asset budget exceeded");
   return { schemaVersion: 1, files };
 }
+function numbers(v: unknown, count: number, min: number, max: number, context: string): number[] {
+  need(Array.isArray(v) && v.length === count, context + ": expected " + count + " numbers");
+  return v.map(n => number(n, min, max, context));
+}
+function choice<T extends string>(v: unknown, values: T[], context: string): T {
+  need(values.includes(v as T), context + ": unsupported value");
+  return v as T;
+}
+function bool(v: unknown, context: string): boolean {
+  need(typeof v === "boolean", context + ": expected boolean");
+  return v;
+}
+function parseUi(input: unknown): UiSpec {
+  const ui = record(input, ["size", "nodes"], "ui"), far = 1e5;
+  const box = (v: any, at: string): UiBox | null => {
+    if (v === null) return null;
+    const b = record(v, ["color", "radius", "border", "borderColor"], at);
+    return { color: numbers(b.color, 4, 0, 1, at), radius: number(b.radius, 0, far, at), border: number(b.border, 0, far, at), borderColor: numbers(b.borderColor, 4, 0, 1, at) };
+  };
+  const look = (v: any, at: string): UiLook => {
+    const l = record(v, ["box", "textColor"], at);
+    return { box: box(l.box, at), textColor: numbers(l.textColor, 4, 0, 1, at) };
+  };
+  const nodes = list(ui.nodes, "ui nodes", 0, 512).map((v, i): UiNodeSpec => {
+    const n = record(v, ["path", "type", "parent", "visible", "disabled", "anchors", "offsets", "safeArea", "blocksTouch", "text", "looks"], "ui node");
+    const path = label(n.path, "ui node path"), at = "ui node " + path, type = choice(n.type, ["box", "label", "button"], at);
+    need(Number.isInteger(n.parent) && n.parent >= -1 && n.parent < i, at + ": invalid parent");
+    need((n.text !== null) === (type !== "box"), at + ": only labels and buttons have text");
+    let text: UiText | null = null;
+    if (n.text !== null) {
+      const t = record(n.text, ["value", "size", "lineHeight", "lineSpacing", "outline", "outlineColor", "align", "valign", "padding"], at);
+      need(typeof t.value === "string" && t.value.length <= 4096, at + ": invalid text");
+      text = {
+        value: t.value, size: number(t.size, 1, 1000, at), lineHeight: number(t.lineHeight, 1, 4000, at), lineSpacing: number(t.lineSpacing, -1000, 1000, at),
+        outline: number(t.outline, 0, 1000, at), outlineColor: numbers(t.outlineColor, 4, 0, 1, at),
+        align: choice(t.align, ["left", "center", "right"], at), valign: choice(t.valign, ["top", "center", "bottom"], at), padding: numbers(t.padding, 4, -far, far, at),
+      };
+    }
+    const l = record(n.looks, ["normal", "pressed", "disabled"], at);
+    need([l.pressed, l.disabled].every(v => (v !== null) === (type === "button")), at + ": only buttons have several looks");
+    return {
+      path, type, parent: n.parent, visible: bool(n.visible, at), disabled: bool(n.disabled, at), anchors: numbers(n.anchors, 4, -100, 100, at), offsets: numbers(n.offsets, 4, -far, far, at),
+      safeArea: bool(n.safeArea, at), blocksTouch: bool(n.blocksTouch, at), text,
+      looks: { normal: look(l.normal, at), pressed: l.pressed && look(l.pressed, at), disabled: l.disabled && look(l.disabled, at) },
+    };
+  });
+  return { size: numbers(ui.size, 2, 1, far, "ui size"), nodes };
+}
 export function parseScene(input: unknown): SceneSpec {
-  const s = record(input, ["schemaVersion", "runtimeVersion", "entryScene", "models", "nodes", "camera", "background", "ambientLight", "clips", "interactions"], "scene");
-  need(s.schemaVersion === 3 && s.runtimeVersion === RUNTIME_VERSION, "unsupported scene/runtime schema; export again with the matching addon");
+  const s = record(input, ["schemaVersion", "runtimeVersion", "entryScene", "models", "nodes", "camera", "background", "ambientLight", "clips", "interactions", "ui"], "scene");
+  need(s.schemaVersion === 4 && s.runtimeVersion === RUNTIME_VERSION, "unsupported scene/runtime schema; export again with the matching addon");
   const models = list(s.models, "models", 1, 1).map((v) => {
     const m = record(v, ["id", "file"], "model");
     need(/^assets\/.+\.glb$/.test(localPath(m.file)), "only local assets/*.glb models are supported");
@@ -97,7 +169,8 @@ export function parseScene(input: unknown): SceneSpec {
     return { id: id(n.id, "node id"), path: label(n.path, "node path"), visible: n.visible };
   });
   const nodeIds = unique(nodes.map(n => n.id), "node IDs");
-  unique(nodes.map(n => n.path), "node paths");
+  const ui = parseUi(s.ui);
+  unique([...nodes, ...ui.nodes].map(n => n.path), "node paths");
   const camera = record(s.camera, ["model", "node"], "camera");
   need(modelIds.has(id(camera.model, "camera model")), "camera model missing");
   need(nodeIds.has(id(camera.node, "camera node")), "camera node missing");
@@ -124,7 +197,7 @@ export function parseScene(input: unknown): SceneSpec {
     return { event: "tap" as const, target: i.target, action: { type: "playClip" as const, clip: a.clip } };
   });
   unique(interactions.map(i => i.target), "tap target");
-  return { schemaVersion: 3, runtimeVersion: RUNTIME_VERSION, entryScene: s.entryScene, models, nodes, camera, background, ambientLight: light, clips, interactions };
+  return { schemaVersion: 4, runtimeVersion: RUNTIME_VERSION, entryScene: s.entryScene, models, nodes, camera, background, ambientLight: light, clips, interactions, ui };
 }
 export function verifyManifestScene(m: Manifest, s: SceneSpec): void {
   const expected = new Set(["scene.json", ...s.models.map(model => model.file)]);

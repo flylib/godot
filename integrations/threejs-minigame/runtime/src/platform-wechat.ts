@@ -1,4 +1,5 @@
 import { localPath } from "./contract";
+import type { Insets, Ui } from "./ui";
 /** Own just the first, on-screen WX canvas. Do not create another visible canvas. */
 export function createWechatHost(wx: any, scope: any) {
   if (!wx?.createCanvas || !wx?.getFileSystemManager) throw new Error("native WeChat Mini Game APIs unavailable");
@@ -51,9 +52,49 @@ export function createWechatHost(wx: any, scope: any) {
   const size = () => {
     const info = wx.getWindowInfo?.() ?? wx.getSystemInfoSync?.();
     if (!info || !(info.windowWidth > 0 && info.windowHeight > 0)) throw new Error("invalid wx window size");
-    return { width: info.windowWidth, height: info.windowHeight, dpr: Math.max(1, Math.min(2, info.pixelRatio || 1)) };
+    return { width: info.windowWidth, height: info.windowHeight, dpr: Math.max(1, Math.min(2, info.pixelRatio || 1)), insets: safeInsets(info, wx.getMenuButtonBoundingClientRect?.()) };
   };
-  return { native, canvas, gl, request, cancel, readBytes, readImage, size };
+  let sheet: any;
+  /** An off-screen 2D canvas for the UI: every wx.createCanvas after the first is off screen. Made when needed, then reused. */
+  const uiCanvas = () => {
+    sheet ??= wx.createCanvas();
+    if (!sheet) throw new Error("wx.createCanvas failed for the UI");
+    return sheet;
+  };
+  return { native, canvas, gl, request, cancel, readBytes, readImage, size, uiCanvas };
+}
+/** `menu` is the button in the top right corner; DevTools returns an empty object for it, and some phones zeros. */
+export function safeInsets(info: any, menu: any): Insets {
+  const { windowWidth: width, windowHeight: height, safeArea: s } = info;
+  const safe = s && s.right > s.left && s.bottom > s.top ? s : { left: 0, top: info.statusBarHeight || 0, right: width, bottom: height };
+  const clamp = (v: number) => Number.isFinite(v) ? Math.max(0, v) : 0;
+  const top = clamp(safe.top);
+  return { left: clamp(safe.left), top: menu?.height > 0 && menu.bottom > top ? menu.bottom + 4 : top + 40, right: clamp(width - safe.right), bottom: clamp(height - safe.bottom) };
+}
+/** Gives each finger to the UI or to the scene when it goes down, and keeps it there until it is lifted. */
+export function createTouchRouter(getUi: () => Ui | undefined) {
+  const owned = new Set<number>();
+  const finger = (t: any): number => t.identifier ?? 0;
+  const x = (t: any) => Number(t.clientX ?? t.pageX), y = (t: any) => Number(t.clientY ?? t.pageY);
+  /** Returns the event as the scene should see it, or null if it is none of its business. */
+  const route = (kind: "start" | "move" | "end" | "cancel", e: any): any => {
+    const ui = getUi(), touches = [...e.touches ?? []], changed = [...(e.changedTouches?.length ? e.changedTouches : kind === "start" || kind === "move" ? touches : [])];
+    if (kind === "start") for (const t of changed) { owned.delete(finger(t)); if (ui?.press(finger(t), x(t), y(t))) owned.add(finger(t)); }
+    const mine = changed.filter(t => owned.has(finger(t)));
+    const forScene = mine.length && mine.length === changed.length ? null
+      : owned.size ? { touches: touches.filter(t => !owned.has(finger(t))), changedTouches: changed.filter(t => !owned.has(finger(t))) } : e;
+    if (!changed.length && (kind === "cancel" || (kind === "end" && !touches.length))) reset(); // Nobody says which finger, so none taps.
+    for (const t of mine) {
+      if (kind === "move") ui?.move(finger(t), x(t), y(t));
+      else if (kind === "end" || kind === "cancel") {
+        owned.delete(finger(t));
+        if (kind === "end") ui?.release(finger(t), x(t), y(t)); else ui?.cancel(finger(t));
+      }
+    }
+    return forScene;
+  };
+  const reset = () => { owned.clear(); getUi()?.cancel(); };
+  return { route, reset };
 }
 export function ndc(x: number, y: number, width: number, height: number): [number, number] {
   return [2 * x / width - 1, 1 - 2 * y / height];

@@ -37,8 +37,8 @@ func export_scene(reader: SceneReader) -> void:
 		return
 	_report_duplicates(data)
 	scene = {
-		"schemaVersion": 3,
-		"runtimeVersion": "0.3.0",
+		"schemaVersion": 4,
+		"runtimeVersion": "0.4.0",
 		"entryScene": MODEL_ID,
 		"models": [{"id": MODEL_ID, "file": MODEL_FILE}],
 		"nodes": reader.nodes,
@@ -51,6 +51,7 @@ func export_scene(reader: SceneReader) -> void:
 			"source": c["source"], "playerPath": c["path"]}),
 		"interactions": reader.interactions.map(func(i: Dictionary) -> Dictionary: return {
 			"event": i["event"], "target": i["target"], "action": {"type": "playClip", "clip": i["clip"]}}),
+		"ui": {"size": [ProjectSettings.get_setting("display/window/size/viewport_width"), ProjectSettings.get_setting("display/window/size/viewport_height")], "nodes": []},
 	}
 
 static func _linear(color: Color) -> Array:

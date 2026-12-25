@@ -41,6 +41,20 @@ export interface GameNode {
   readonly object3D: any;
 }
 
+/** Godot 里的 Label、Button、Panel、ColorRect、Control 或 CanvasLayer。位置和样式在 Godot 里设置。 */
+export interface UiNode {
+  /** Godot 场景里的节点路径。 */
+  readonly path: string;
+  /** 显示的文字，"\n" 换行，不会自动换行。一行太长时会压窄，放进控件的宽度。只有 Label 和 Button 能设置。 */
+  text: string;
+  /** 隐藏后，里面的控件也一起隐藏。 */
+  visible: boolean;
+  /** 禁用后不响应点击，显示 Godot 里设置的禁用样式。只有 Button 能设置。 */
+  disabled: boolean;
+  /** 点击按钮：在按钮上按下，并在按钮上松开。只有 Button 能用。 */
+  onTap(fn: () => void): Stop;
+}
+
 export interface Pointer {
   /** 屏幕坐标，左上角是 0, 0。 */
   readonly x: number;
@@ -58,13 +72,15 @@ export interface Game {
   readonly height: number;
   /** 按 Godot 场景里的路径找节点，例如 "Robot/Head"。"." 是根节点。找不到时报错。 */
   get(path: string): GameNode;
+  /** 按 Godot 场景里的路径找界面节点，例如 "UI/Score"。找不到时报错。 */
+  ui(path: string): UiNode;
   /** 每帧调用，delta 是距上一帧的秒数。切到后台时暂停。 */
   onUpdate(fn: (delta: number) => void): Stop;
   /** 过几秒后调用一次。切到后台时暂停计时。 */
   after(seconds: number, fn: () => void): Stop;
   /** 每隔几秒调用一次。切到后台时暂停计时。 */
   every(seconds: number, fn: () => void): Stop;
-  /** 第一根手指按下、拖动和松开。系统打断触摸时也会调用 onRelease。 */
+  /** 第一根手指按下、拖动和松开，不包括落在按钮和底板上的手指。系统打断触摸时也会调用 onRelease。 */
   onPress(fn: (pointer: Pointer) => void): Stop;
   onDrag(fn: (pointer: Pointer) => void): Stop;
   onRelease(fn: (pointer: Pointer) => void): Stop;

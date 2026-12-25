@@ -2,9 +2,10 @@ import { Box3, Plane, Raycaster, Vector2, Vector3 } from "three";
 import { clone as cloneTree } from "three/addons/utils/SkeletonUtils.js";
 import { createAnimator } from "./animation";
 import type { Animator } from "./animation";
-import type { Game, GameNode, PlayOptions, Pointer, Stop } from "./game-api";
+import type { Game, GameNode, PlayOptions, Pointer, Stop, UiNode } from "./game-api";
 import type { LiteScene } from "./model";
 import { ndc } from "./platform-wechat";
+import type { Ui } from "./ui";
 
 /** Wraps what game code throws, so that it is not reported as a problem of the runtime. */
 export class GameCodeError extends Error {
@@ -38,7 +39,7 @@ export function suggest(wanted: string, names: Iterable<string>): string[] {
     .sort((a, b) => a.score - b.score).slice(0, 3).map(({ name }) => name);
 }
 
-export function createGame(app: LiteScene, view: () => { width: number; height: number }, onRestart: () => void) {
+export function createGame(app: LiteScene, view: () => { width: number; height: number }, onRestart: () => void, ui: Ui) {
   const { scene, camera, spec } = app;
   const main: Tree = { root: scene, nodes: app.nodes, animator: app.animator };
   const copies = new Set<Tree>();
@@ -76,8 +77,38 @@ export function createGame(app: LiteScene, view: () => { width: number; height: 
   function find(tree: Tree, path: string, asked: string): GameNode {
     const object = tree.nodes.get(path);
     if (object) return wrap(tree, path, object);
+    if (ui.byPath.has(path)) throw new Error(JSON.stringify(asked) + " is a UI node; use game.ui()");
     const close = suggest(asked, tree.nodes.keys());
     throw new Error("node " + JSON.stringify(asked) + " not found" + (close.length ? "; did you mean " + quote(close) + "?" : ". Use the path shown in Godot, relative to the root node; skeletons and bone attachments are not available."));
+  }
+  const controls = new Map<string, UiNode>();
+  function findUi(path: string): UiNode {
+    const full = join(".", path), existing = controls.get(full);
+    if (existing) return existing;
+    const item = ui.byPath.get(full), name = JSON.stringify(path);
+    if (!item) {
+      if (main.nodes.has(full)) throw new Error(name + " is a 3D node; use game.get()");
+      const close = suggest(path, ui.byPath.keys());
+      throw new Error("UI node " + name + " not found" + (close.length ? "; did you mean " + quote(close) + "?" : ". Use the path shown in Godot, relative to the root node."));
+    }
+    const only = (ok: boolean, what: string) => { if (!ok) throw new Error(name + " is not a " + what); };
+    const node: UiNode = {
+      path: full,
+      get text() { return item.text; },
+      set text(v) { only(item.spec.text !== null, "Label or Button, so it has no text"); ui.setText(item, String(v)); },
+      get visible() { return item.visible; }, set visible(v) { item.visible = Boolean(v); },
+      get disabled() { return item.disabled; },
+      set disabled(v) { only(item.spec.type === "button", "Button, so it cannot be disabled"); item.disabled = Boolean(v); },
+      onTap(fn) {
+        only(item.spec.type === "button", "Button, so it cannot be tapped");
+        callback(fn, "onTap");
+        const entry = () => run(fn);
+        item.taps.add(entry);
+        return () => { item.taps.delete(entry); };
+      },
+    };
+    controls.set(full, node);
+    return node;
   }
   /** The same rule as for LiteInteraction: a player below the node wins over one elsewhere. */
   function clipId(tree: Tree, path: string, animation: string, player?: string): string {
@@ -166,6 +197,7 @@ export function createGame(app: LiteScene, view: () => { width: number; height: 
   const game: Game = {
     get width() { return view().width; }, get height() { return view().height; },
     get: path => find(main, join(".", path), path),
+    ui: findUi,
     onUpdate: fn => listen(updates, fn, "onUpdate"),
     after: (seconds, fn) => timer(seconds, false, fn),
     every: (seconds, fn) => timer(seconds, true, fn),

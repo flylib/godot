@@ -5,7 +5,7 @@ import { dirname, resolve, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const root=resolve(dirname(fileURLToPath(import.meta.url)),"..");
 await mkdir(join(root,"dist/.tests"),{recursive:true});
-const names=["runtime.test","game.test"];
+const names=["runtime.test","game.test","ui.test"];
 const out=names.map(name=>join(root,"dist/.tests",name+".mjs"));
 for(const [i,name] of names.entries())await build({entryPoints:[join(root,"test",name+".ts")],outfile:out[i],bundle:true,platform:"node",format:"esm",target:"node18",legalComments:"none"});
 const result=spawnSync(process.execPath,["--test",...out],{stdio:"inherit"});

@@ -4,7 +4,9 @@ import { createGame, GameCodeError } from "./game";
 import type { GameSession } from "./game";
 import { disposeTree, loadLiteScene } from "./model";
 import type { LiteScene } from "./model";
-import { createPointerTracker, createTapRecognizer, createWechatHost, ndc } from "./platform-wechat";
+import { createPointerTracker, createTapRecognizer, createTouchRouter, createWechatHost, ndc } from "./platform-wechat";
+import { createUi } from "./ui";
+import type { Ui } from "./ui";
 
 declare const wx: any;
 declare const __LITE_MODE__: "primitive" | "texture" | "robot";
@@ -27,6 +29,7 @@ function start() {
   let camera: PerspectiveCamera | undefined;
   let loaded: LiteScene | undefined;
   let session: GameSession | undefined;
+  let ui: Ui | undefined;
   let frame: any = null;
   let active = true, stopped = false, last = 0;
   let winWidth = 1, winHeight = 1;
@@ -34,6 +37,7 @@ function start() {
   let pendingReady: (() => void) | null = null;
   let tapper: ReturnType<typeof createTapRecognizer<{ scene: LiteScene; object: any } | null>> | undefined;
   let pointer: ReturnType<typeof createPointerTracker> | undefined;
+  const router = createTouchRouter(() => ui);
   const handlers: { off: string; fn: (...args: any[]) => void }[] = [];
   const bind = (on: string, off: string, fn: (...args: any[]) => void, required = false) => {
     if (!platform?.[on] || !platform?.[off]) {
@@ -42,12 +46,13 @@ function start() {
     }
     platform[on](fn); handlers.push({ off, fn });
   };
-  const pause = () => { active = false; last = 0; tapper?.cancel(); pointer?.cancel(); if (frame !== null) { host?.cancel(frame); frame = null; } };
+  const pause = () => { active = false; last = 0; router.reset(); tapper?.cancel(); pointer?.cancel(); if (frame !== null) { host?.cancel(frame); frame = null; } };
   const teardown = () => {
     if (stopped) return;
     stopped = true; session?.end(); pause(); pendingReady = null;
     handlers.splice(0).forEach(h => platform?.[h.off]?.(h.fn));
     session?.dispose(); session = undefined;
+    ui?.dispose(); ui = undefined;
     if (loaded) { loaded.dispose(); loaded = undefined; }
     else if (scene) { disposeTree(scene); scene.clear(); }
     renderer?.dispose();
@@ -75,15 +80,17 @@ function start() {
     renderer.setPixelRatio(size.dpr);
     renderer.setSize(winWidth, winHeight, false);
     camera.aspect = winWidth / winHeight; camera.updateProjectionMatrix();
+    ui?.layout(winWidth, winHeight, size.dpr, size.insets);
   };
   const checkFrame = () => {
     if (!host || !renderer || !scene || !camera) throw new Error("render state incomplete");
     if (host.gl.isContextLost?.()) throw new Error("WebGL context lost; relaunch required");
     renderer.render(scene, camera);
+    state.drawCalls = renderer.info.render.calls;
     if (cube && renderer.info.render.calls < 1) throw new Error("no geometry drawn"); // A game may start with an empty screen.
+    ui?.render(renderer);
     const glError = host.gl.getError();
     if (glError !== host.gl.NO_ERROR) throw new Error("WebGL draw failed with error " + glError);
-    state.drawCalls = renderer.info.render.calls;
   };
   const tick = (time: number) => {
     frame = null;
@@ -96,6 +103,7 @@ function start() {
       else if (cube) cube.rotation.y += delta * 0.7;
       if (host.gl.isContextLost?.()) throw new Error("WebGL context lost; relaunch required");
       renderer.render(scene, camera);
+      ui?.render(renderer);
       state.frames++;
       schedule();
     } catch (err) { fail(err); }
@@ -111,11 +119,13 @@ function start() {
   async function openScene() {
     const next = await loadLiteScene(host!.readBytes);
     if (stopped) { next.dispose(); return false; }
-    const old = { session, loaded, scene };
+    const old = { session, loaded, scene, ui };
     loaded = next; scene = next.scene; camera = next.camera; cube = undefined;
-    session = createGame(next, () => ({ width: winWidth, height: winHeight }), () => { openScene().catch(fail); });
+    ui = createUi(next.spec.ui, host!.uiCanvas);
+    session = createGame(next, () => ({ width: winWidth, height: winHeight }), () => { openScene().catch(fail); }, ui);
     resize();
     old.session?.dispose();
+    old.ui?.dispose();
     if (old.loaded) old.loaded.dispose();
     else if (old.scene) { disposeTree(old.scene); old.scene.clear(); }
     const { game, run: runGame } = session;
@@ -159,9 +169,12 @@ function start() {
       });
     } else if (__LITE_MODE__ === "robot") {
       if (!await openScene()) return;
-      const touch = (tapEvent: (e: any) => void, pointerEvent: (e: any) => void) => (e: any) => {
-        try { pointerEvent(e); } catch (err) { fail(err); }
-        if (!stopped) tapEvent(e);
+      const touch = (kind: "start" | "move" | "end" | "cancel") => (native: any) => {
+        try {
+          const e = router.route(kind, native);
+          if (e) pointer![kind](e);
+          if (e && !stopped) tapper![kind](e);
+        } catch (err) { fail(err); }
       };
       pointer = createPointerTracker((kind, x, y, dx, dy) => session?.pointer(kind, x, y, dx, dy));
       tapper = createTapRecognizer((x, y) => {
@@ -174,10 +187,10 @@ function start() {
           if (clip) { state.taps++; state.clip = clip; info("tap_play", clip); }
         } catch (err) { fail(err); }
       });
-      bind("onTouchStart", "offTouchStart", touch(tapper.start, pointer.start), true);
-      bind("onTouchMove", "offTouchMove", touch(tapper.move, pointer.move), true);
-      bind("onTouchEnd", "offTouchEnd", touch(tapper.end, pointer.end), true);
-      bind("onTouchCancel", "offTouchCancel", touch(tapper.cancel, pointer.cancel), true);
+      bind("onTouchStart", "offTouchStart", touch("start"), true);
+      bind("onTouchMove", "offTouchMove", touch("move"), true);
+      bind("onTouchEnd", "offTouchEnd", touch("end"), true);
+      bind("onTouchCancel", "offTouchCancel", touch("cancel"), true);
       whenVisible("robot_ready", () => {
         state.playableMs = Date.now() - startAt;
         info("robot_ready", { ms: state.playableMs, clips: loaded!.spec.clips.map(c => c.id) });

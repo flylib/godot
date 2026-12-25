@@ -1,6 +1,6 @@
 # Godot Lite · 微信小游戏 Three.js runtime
 
-> 当前为 0.3.0（场景 JSON v3，与插件一起发布，不读旧版本；旧工程重新导出即可）。下文标有 M0 或日期的小节是历史记录，其中的 schemaVersion=1、`robot.glb`、哈希和大小不再适用。
+> 当前为 0.4.0（场景 JSON v4，与插件一起发布，不读旧版本；旧工程重新导出即可）。下文标有 M0 或日期的小节是历史记录，其中的 schemaVersion=1、`robot.glb`、哈希和大小不再适用。
 
 本目录是原生微信小游戏输出的独立 TypeScript 运行时。Godot 编辑器插件在相邻的 ../demo 中呈现和导出 3D 内容；运行时不修改 Godot 内核或完整 Web/WASM/PCK 导出流程。轻量包不含 Godot WASM/PCK、网络请求、登录、下载执行 JS、第三方服务或贴图/压缩解码器。
 
@@ -12,6 +12,8 @@
 - `npm run pack-template` 同时用 `src/game-api.ts` 生成插件里的 `game_template/types/lite.d.ts`。改了接口后要重新生成，`npm test` 会检查。
 - 游戏代码抛出的错误会停止运行并弹窗「游戏代码出错」。控制台里的错误对象带有 `game/` 中的文件和行号，TypeScript 也能对应到源码行。
 - `npm run smoke -- 工程目录 --game 代码目录` 用指定的代码代替工程里的 `game/`，在 Chromium 中运行。`test/game-check` 是配合机器人工程的例子，`test/example-check` 会自动玩 `examples/catch-the-robot` 导出的工程：赢一局，再输一局。
+- 冒烟测试加 `--size 390x844` 可指定屏幕大小。`test/ui-check` 用真实触摸检查界面，配合下面的工程使用：先 `node test/fixture.mjs --write 新目录 test/ui-godot.json`，再 `npm run build -- --fixture 新目录 --name 名称`，最后 `npm run smoke -- dist/名称 --game test/ui-check`。
+- `test/ui-godot.json` 是 Godot 算出的控件位置，由 `test/ui-godot.gd` 生成，用来核对 `src/ui.ts` 的布局。
 
 ## 构建
 
@@ -94,6 +96,8 @@ wechat native runtime 需要真实 Canvas/WebGL2、wx.getFileSystemManager、wx.
 ## 微信开发者工具模拟器验证（2026-12-23 17:44）
 
 微信开发者工具 1.06.2409131、基础库 3.18.3、游客登录，导入 dist/robot-lights-minigame-2：机器人显示，点击后点头并回正，控制台输出 primitive_ready、robot_ready、tap_play nod，无报错。上文的 robot-lights-final 等旧目录会编译失败，不要再导入。
+
+2026-12-25：清理时误删了整个 `dist`，上文提到的 M0 构建目录、日志和冒烟记录已不存在，也没有备份。`dist/m1-step1-export` 已重新导出。
 
 - app.json / SummerCompiler 报错：工具按工程记录的 attr.gameApp 选编译器，不看 compileType；touristappid 得不到该属性。已改用小游戏游客号。日志里的 INVALID_LOGIN 与此无关，修复后仍会出现。
 - AbortController is not defined：小游戏没有该接口，three r188 的 FileLoader 构造函数会用到。installAbortController 只记录状态，不能取消请求，启用网络加载前必须替换。

@@ -71,7 +71,7 @@ wechat/
 ├── game.js / game.json / THREE-LICENSE.txt   # 来自 addons/wechat_lite/template
 ├── project.config.json                       # 首次生成
 ├── game/               # 游戏代码；项目里没有时，只有一个空的 main.js
-├── scene.json          # schemaVersion=3 / runtimeVersion=0.3.0
+├── scene.json          # schemaVersion=4 / runtimeVersion=0.4.0
 ├── assets/main.glb     # 整个场景
 ├── manifest.json       # scene+GLB bytes / SHA-256，不含自身
 └── .wechat-lite.json   # 导出清单，用于安全更新

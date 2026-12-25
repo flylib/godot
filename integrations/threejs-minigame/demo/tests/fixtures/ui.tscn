@@ -1,0 +1,165 @@
+[gd_scene format=3]
+
+[sub_resource type="Environment" id="environment"]
+background_mode = 1
+background_color = Color(0.4, 0.6, 0.5019608, 1)
+
+[sub_resource type="StyleBoxFlat" id="panel"]
+bg_color = Color(0.101960786, 0.16078432, 0.23921569, 0.8)
+border_width_left = 4
+border_width_top = 4
+border_width_right = 4
+border_width_bottom = 4
+border_color = Color(1, 1, 1, 0.9019608)
+corner_radius_top_left = 20
+corner_radius_top_right = 20
+corner_radius_bottom_right = 20
+corner_radius_bottom_left = 20
+
+[sub_resource type="StyleBoxFlat" id="normal"]
+bg_color = Color(0.9490196, 0.41960785, 0.2509804, 1)
+border_color = Color(1, 1, 1, 0)
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+
+[sub_resource type="StyleBoxFlat" id="pressed"]
+bg_color = Color(0.7490196, 0.3019608, 0.16078432, 1)
+border_color = Color(1, 1, 1, 0)
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+
+[sub_resource type="StyleBoxFlat" id="disabled"]
+bg_color = Color(0.5019608, 0.5019608, 0.5019608, 1)
+border_color = Color(1, 1, 1, 0)
+corner_radius_top_left = 28
+corner_radius_top_right = 28
+corner_radius_bottom_right = 28
+corner_radius_bottom_left = 28
+
+[node name="Main" type="Node3D"]
+
+[node name="Cam" type="Camera3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 3)
+
+[node name="Environment" type="WorldEnvironment" parent="."]
+environment = SubResource("environment")
+
+[node name="UI" type="CanvasLayer" parent="."]
+
+[node name="Score" type="Label" parent="UI"]
+offset_left = 32.0
+offset_top = 130.0
+offset_right = 200.0
+offset_bottom = 180.0
+theme_override_colors/font_outline_color = Color(0.101960786, 0.16078432, 0.23921569, 1)
+theme_override_constants/outline_size = 10
+theme_override_font_sizes/font_size = 40
+text = "得分 7"
+
+[node name="Time" type="Label" parent="UI"]
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -260.0
+offset_top = 130.0
+offset_right = -32.0
+offset_bottom = 180.0
+grow_horizontal = 0
+theme_override_colors/font_outline_color = Color(0.101960786, 0.16078432, 0.23921569, 1)
+theme_override_constants/outline_size = 10
+theme_override_font_sizes/font_size = 40
+text = "还剩 12 秒"
+horizontal_alignment = 2
+
+[node name="Bar" type="ColorRect" parent="UI"]
+anchors_preset = -1
+anchor_left = 0.1
+anchor_right = 0.9
+offset_top = 210.0
+offset_bottom = 226.0
+color = Color(0.9490196, 0.7607843, 0.3019608, 1)
+
+[node name="Panel" type="Panel" parent="UI"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -200.0
+offset_top = -140.0
+offset_right = 200.0
+offset_bottom = 140.0
+theme_override_styles/panel = SubResource("panel")
+
+[node name="Title" type="Label" parent="UI/Panel"]
+layout_mode = 0
+anchor_right = 1.0
+offset_top = 24.0
+offset_bottom = 134.0
+theme_override_font_sizes/font_size = 36
+text = "你赢了！
+Score 10 / 10"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Again" type="Button" parent="UI/Panel"]
+layout_mode = 0
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -120.0
+offset_top = -100.0
+offset_right = 120.0
+offset_bottom = -30.0
+theme_override_font_sizes/font_size = 32
+theme_override_styles/normal = SubResource("normal")
+theme_override_styles/pressed = SubResource("pressed")
+theme_override_styles/disabled = SubResource("disabled")
+text = "再来一局"
+
+[node name="Off" type="Button" parent="UI"]
+anchors_preset = -1
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = 32.0
+offset_top = -120.0
+offset_right = -16.0
+offset_bottom = -50.0
+theme_override_font_sizes/font_size = 32
+theme_override_styles/normal = SubResource("normal")
+theme_override_styles/pressed = SubResource("pressed")
+theme_override_styles/disabled = SubResource("disabled")
+disabled = true
+text = "不能点"
+
+[node name="Plain" type="Button" parent="UI"]
+anchors_preset = -1
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 16.0
+offset_top = -120.0
+offset_right = -32.0
+offset_bottom = -50.0
+text = "默认样式"
+alignment = 0
+
+[node name="Bottom" type="Label" parent="UI"]
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 32.0
+offset_top = -260.0
+offset_right = 200.0
+offset_bottom = -140.0
+theme_override_font_sizes/font_size = 20
+text = "左下
+bottom"
+vertical_alignment = 2

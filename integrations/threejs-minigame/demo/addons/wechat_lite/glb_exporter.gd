@@ -24,6 +24,8 @@ func export_scene(reader: SceneReader) -> void:
 	if err != OK or glb.is_empty():
 		error = "GLTFDocument could not export the scene: %s" % error_string(err)
 		return
+	if glb.size() >= 12 and glb.decode_u32(8) == glb.size() + 8:
+		glb.encode_u32(8, glb.size()) # Without meshes and animations, Godot (4.9-dev) counts the header of a chunk that it does not write.
 	if glb.size() > MAX_FILE_BYTES:
 		error = "The model is %s; the limit is %s. Simplify the meshes." % [String.humanize_size(glb.size()), String.humanize_size(MAX_FILE_BYTES)]
 		return
@@ -51,7 +53,7 @@ func export_scene(reader: SceneReader) -> void:
 			"source": c["source"], "playerPath": c["path"]}),
 		"interactions": reader.interactions.map(func(i: Dictionary) -> Dictionary: return {
 			"event": i["event"], "target": i["target"], "action": {"type": "playClip", "clip": i["clip"]}}),
-		"ui": {"size": [ProjectSettings.get_setting("display/window/size/viewport_width"), ProjectSettings.get_setting("display/window/size/viewport_height")], "nodes": []},
+		"ui": {"size": [reader.ui_size.x, reader.ui_size.y], "nodes": reader.ui_nodes},
 	}
 
 static func _linear(color: Color) -> Array:

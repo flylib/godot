@@ -37,7 +37,7 @@ const bundle=(gameModule+await readFile(join(project,"game.js"),"utf8")).replace
 const shim = `
 // Chromium has these but WeChat Mini Game may not (AbortController confirmed missing in DevTools, lib 3.18.3).
 for(const name of ["AbortController","AbortSignal","TextDecoder"]) delete window[name];
-const mode = ${JSON.stringify(info.mode)}, CLIPS = ${JSON.stringify(data["scene.json"]?JSON.parse(Buffer.from(data["scene.json"],"base64")).interactions.map(i=>i.action.clip):[])}, PACKAGE = ${JSON.stringify(data)};
+const mode = ${JSON.stringify(info.mode)}, CLIPS = ${JSON.stringify(data["scene.json"]?JSON.parse(Buffer.from(data["scene.json"],"base64")).interactions.map(i=>i.action.clip):[])}, HAS_UI = ${Boolean(data["scene.json"]&&JSON.parse(Buffer.from(data["scene.json"],"base64")).ui.nodes.length)}, PACKAGE = ${JSON.stringify(data)};
 const canvas = document.getElementById("surface"), handlers = new Map();
 // A check may set __FRAME_MS__ to get through long games with fewer frames.
 canvas.requestAnimationFrame=fn=>setTimeout(()=>{fn(performance.now());if(captureNextFrame && capture){captureNextFrame=false;capture();}},window.__FRAME_MS__??16);
@@ -106,7 +106,7 @@ const validate = `
  const expected=mode==="robot"?"robot_ready":mode==="texture"?"texture_ready":"primitive_ready";
  for(let i=0;i<50 && s.status!==expected && s.status!=="error";i++)await nap(20);
  if(s.status!==expected)throw Error("status="+s.status+" "+s.error);
- if(!s.drawCalls || !readback || readback.count<20) throw Error("no visible model pixel: "+JSON.stringify(readback));
+ if((!s.drawCalls && !HAS_UI) || !readback || readback.count<20) throw Error("no visible model pixel: "+JSON.stringify(readback));
  const pixels=readback;let image=png;
  const shot=async()=>{captureNextFrame=true;for(let i=0;i<50 && captureNextFrame;i++)await nap(20);image=png;}; // Replaces the picture for --image.
  if(mode==="texture" && (!s.textureSize || s.textureSize[0]!==2 || s.textureSize[1]!==2))throw Error("PNG size mismatch");

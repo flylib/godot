@@ -12,8 +12,8 @@
 - `npm run pack-template` 同时用 `src/game-api.ts` 生成插件里的 `game_template/types/lite.d.ts`。改了接口后要重新生成，`npm test` 会检查。
 - 游戏代码抛出的错误会停止运行并弹窗「游戏代码出错」。控制台里的错误对象带有 `game/` 中的文件和行号，TypeScript 也能对应到源码行。
 - `npm run smoke -- 工程目录 --game 代码目录` 用指定的代码代替工程里的 `game/`，在 Chromium 中运行。`test/game-check` 是配合机器人工程的例子，`test/example-check` 会自动玩 `examples/catch-the-robot` 导出的工程：赢一局，再输一局。
-- 冒烟测试加 `--size 390x844` 可指定屏幕大小。`test/ui-check` 用真实触摸检查界面，配合下面的工程使用：先 `node test/fixture.mjs --write 新目录 test/ui-godot.json`，再 `npm run build -- --fixture 新目录 --name 名称`，最后 `npm run smoke -- dist/名称 --game test/ui-check`。
-- `test/ui-godot.json` 是 Godot 算出的控件位置，由 `test/ui-godot.gd` 生成，用来核对 `src/ui.ts` 的布局。
+- 冒烟测试加 `--size 390x844` 可指定屏幕大小。`test/ui-check` 用真实触摸检查界面，配合导出测试 `--ui-artifact` 保存的工程使用。
+- `test/ui-godot.json` 是 Godot 对界面场景 `../demo/tests/fixtures/ui.tscn` 算出的位置和样式，由 `test/ui-godot.gd` 生成。单元测试用它核对 `src/ui.ts` 的布局，导出测试用它核对导出结果。改了这个场景后要重新生成。
 
 ## 构建
 

@@ -19,7 +19,7 @@ cd /Volumes/space/godot-threejs-m0/integrations/threejs-minigame/demo
 python3 tests/test_export.py --godot /Volumes/space/godot/bin/godot.macos.editor.arm64
 ```
 
-测试只在临时目录的工程副本中运行，分 12 组并行（约 55 秒）：内容与重复导出、场景反例、每类不支持内容的反例、目录导出与安全更新、输出位置反例、预设字段、编辑器操作（导出面板、预设丢失与恢复、Web 资源包）、含骨骼模型的 showcase 场景、隐藏节点、游戏代码的导出与更新、游戏代码的反例和初始文件、完整示例。`--only 组名` 只跑一组，如 `--only editor`。`--artifact 新文件.zip` 保存导出的 ZIP，`--project-artifact 新目录` 保存机器人工程，`--showcase-artifact 新目录` 保存 showcase 工程和 Godot 参考姿势（供 `runtime/scripts/test-real.mjs` 对照），`--code-artifact 新目录` 保存带新建项目代码的工程，`--example-artifact 新目录` 保存完整示例的工程。
+测试只在临时目录的工程副本中运行，分 13 组并行（约 55 秒）：内容与重复导出、场景反例、每类不支持内容的反例、目录导出与安全更新、输出位置反例、预设字段、编辑器操作（导出面板、预设丢失与恢复、Web 资源包）、含骨骼模型的 showcase 场景、隐藏节点、界面、游戏代码的导出与更新、游戏代码的反例和初始文件、完整示例。`--only 组名` 只跑一组，如 `--only editor`。`--artifact 新文件.zip` 保存导出的 ZIP，`--project-artifact 新目录` 保存机器人工程，`--showcase-artifact 新目录` 保存 showcase 工程和 Godot 参考姿势（供 `runtime/scripts/test-real.mjs` 对照），`--code-artifact 新目录` 保存带新建项目代码的工程，`--example-artifact 新目录` 保存完整示例的工程，`--ui-artifact 新目录` 保存界面场景的工程（供 `runtime` 的 `test/ui-check` 使用）。
 
 ## 导出
 
@@ -99,21 +99,34 @@ wechat/
 
 每个目标一个点击。以手指按下时点中的为准，松开时触发，所以移动中的物体也能点中。前面的物体会挡住后面的。同一个 AnimationPlayer 一次只播一个动画；播完停在最后一帧；设为自动播放的动画会在开始时播放。
 
+## 文字和按钮
+
+在 3D 场景里加一个 `CanvasLayer`，下面放 `Label`、`Button`、`Panel`、`ColorRect` 或 `Control`，导出后由 runtime 画在 3D 画面前面。代码用 `game.ui("UI/Score")` 找到它们，可以改文字、显示隐藏、禁用和响应点击。
+
+1. **项目设置：** Display > Window > Stretch 的 Mode 设为 `canvas_items`，Aspect 设为 `expand`。不设也能导出，但 Godot 里看到的位置和小游戏不同，会给出警告。
+2. **避开刘海和右上角的胶囊按钮：** 添加节点 `LiteSafeArea`，把控件放在它下面。它在 Godot 里总是铺满父节点，到手机上才让开。全屏的底板不要放进去。
+3. **位置：** 用锚点和偏移摆放。文字比控件大时，Godot 会撑大控件，导出的是撑大后的大小；运行中改成更长的文字不会再撑大，而是横向压缩，所以要留出余量。
+4. **触摸：** 按钮、`Panel` 和 `ColorRect` 会挡住后面的 3D 场景，`Label` 不挡，都可以用 Mouse Filter 改：`Stop` 挡，`Pass` 和 `Ignore` 不挡（按钮只有设为 `Ignore` 才不挡，这时也点不了）。普通 `Control` 从不挡，这一点和 Godot 不同，因为它通常只是铺满屏幕的父节点。
+
+样式可以写在控件上，也可以来自 Label Settings、控件的主题或项目主题。文字用手机自带的字体，英文和数字的字形会和 Godot 不同。
+
 ## 支持范围
 
 场景有问题时会一次列出全部问题和节点路径，不输出文件。场景引用的文件不存在时，先单独列出缺失的文件。
 
 | 类别 | 支持 | 拒绝 |
 | --- | --- | --- |
-| 节点 | Node3D、MeshInstance3D、Skeleton3D、BoneAttachment3D、相机、三种灯、AnimationPlayer、WorldEnvironment；嵌套场景和导入的 GLB；节点名不限 | 其他类型、LiteInteraction 以外的脚本、信号连接 |
+| 节点 | Node3D、MeshInstance3D、Skeleton3D、BoneAttachment3D、相机、三种灯、AnimationPlayer、WorldEnvironment；嵌套场景和导入的 GLB；节点名不限 | 其他类型、LiteInteraction 和 LiteSafeArea 以外的脚本、信号连接 |
 | 材质 | 无贴图的 StandardMaterial3D：颜色、金属度、粗糙度、自发光、透明、双面、无光照、顶点色 | **贴图**、ShaderMaterial、其他材质效果 |
 | 网格 | 基础网格、导入的网格、骨骼蒙皮（每顶点 4 个权重） | 形变（blend shape）、8 个权重 |
 | 动画 | 位移、旋转、缩放；不循环、循环、往返；自动播放 | 方法调用等其他轨道、压缩轨道、Speed Scale、Next |
 | 相机和灯 | 一个透视相机（多个时只能有一个开启 Current）；方向光、点光源、聚光灯 | 正交相机、阴影、投影贴图 |
+| 界面 | CanvasLayer、Control、Label、Button、Panel、ColorRect；字号、颜色、描边、对齐、手动换行；StyleBoxFlat 的底色和统一的圆角、边框；按钮的普通、按下、禁用样式；最多 512 个 | 自动排列的容器、图片和图标、自定义字体、自动换行、阴影、旋转和缩放、透明度（Modulate）、其他控件 |
 | 环境 | 背景：默认清屏色或纯色；环境光：纯色 | 天空背景、天空环境光 |
 
 会给出警告但仍导出：
 
+- 界面：拉伸模式不对、窗口的横竖和导出方向不一致、按钮各状态的内容边距不同（文字固定在普通状态的位置）、项目里有翻译（按场景里的原文导出）。
 - 隐藏的节点会导出，开始时不显示，由游戏代码决定何时显示；项目里有游戏代码时不再警告。它们计入包体，里面有不支持的内容时同样拒绝导出；不需要的请从场景里删除。隐藏的相机不会被选用。
 - 没有 WorldEnvironment 时没有环境光，背光面是黑的，与 Godot 运行时一致（编辑器视口有预览光，看起来会更亮）。
 - 辉光、雾、色调映射等环境效果被忽略。

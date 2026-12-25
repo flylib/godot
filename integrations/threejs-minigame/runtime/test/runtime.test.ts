@@ -47,6 +47,17 @@ test("GLB validator rejects invalid header and unsupported textures/URI", () => 
   const bad=Buffer.concat([header,data,Buffer.from(b.slice(20+n))]);bad.writeUInt32LE(bad.length,8);
   assert.throws(()=>inspectGLB(arrayBuffer(bad)),/textured GLB unsupported/);
 });
+test("a model may have no geometry, as in a scene with only a UI",()=>{
+  const glb=(json:object,bin=0)=>{
+    const raw=Buffer.from(JSON.stringify({asset:{version:"2.0"},...json})), data=Buffer.concat([raw,Buffer.alloc((4-raw.length%4)%4,32)]);
+    const out=Buffer.alloc(20+data.length+(bin?8+bin:0)); data.copy(out,20);
+    [0x46546c67,2,out.length,data.length,0x4e4f534a].forEach((n,i)=>out.writeUInt32LE(n,i*4));
+    if(bin){out.writeUInt32LE(bin,20+data.length);out.writeUInt32LE(0x004e4942,24+data.length);}
+    return arrayBuffer(out);
+  };
+  assert.equal(inspectGLB(glb({})).asset.version,"2.0");
+  for(const bad of [glb({buffers:[]}),glb({buffers:[{byteLength:4}]}),glb({},4)]) assert.throws(()=>inspectGLB(bad),/one embedded geometry buffer/);
+});
 test("Godot single-root marker is permitted only as optional, valid single-root marker",()=>{
   const {map}=fixture();const b=arrayBuffer(map["assets/main.glb"]); const n=new DataView(b).getUint32(12,true);
   function patch(json:any) {

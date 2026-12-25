@@ -353,7 +353,7 @@ def test_scene_refusals(editor, demo, tmp):
     many = many.replace("light_energy = 0.8", "light_energy = 0.8\nshadow_enabled = true").replace("current = true\n", "projection = 1\n")
     many = many.replace("ambient_light_source = 2", "ambient_light_source = 3").replace("position = Vector3(0, 1.16, 0)", 'position = Vector3(0, 1.16, 0)\nmetadata/extras = {"lite_id": "robot"}')
     many += """
-[node name="Panel" type="Control" parent="."]
+[node name="Panel" type="Sprite2D" parent="."]
 
 [node name="Cam2" type="Camera3D" parent="."]
 
@@ -366,7 +366,7 @@ def test_scene_refusals(editor, demo, tmp):
         "Robot/Body: material 0 uses unsupported settings: metallic_specular",
         "KeyLight: shadows are not supported",
         "Cam: only perspective cameras are supported",
-        "Panel: node type Control is not supported",
+        "Panel: node type Sprite2D is not supported",
         "The scene has 2 cameras; enable Current on exactly one",
         "WorldEnvironment: ambient light from the sky is not supported",
         "Robot/Head: lite_id \"robot\" is already used by Robot",
@@ -626,6 +626,241 @@ libraries = {&"": SubResource("library")}
     run(editor, project, env, "hidden: unsupported content is still refused", ["--export-release", "WeChat Lite M0", str(tmp / "x.zip")], False, "Group/Child: node type CSGBox3D is not supported")
 
 
+def close(a, b, at="ui"):
+    """Compares two JSON values; numbers may differ a little."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        require(a.keys() == b.keys(), f"{at}: {a.keys()} is not {b.keys()}")
+        for key in a:
+            close(a[key], b[key], f"{at}.{key}")
+    elif isinstance(a, list) and isinstance(b, list):
+        require(len(a) == len(b), f"{at}: {a} is not {b}")
+        for i, pair in enumerate(zip(a, b)):
+            close(*pair, f"{at}[{i}]")
+    elif type(a) in (int, float) and type(b) in (int, float):
+        # Fallback fonts for Chinese differ between systems, and with them the height of a label.
+        require(abs(a - b) <= (4 if ".offsets" in at else 0.002), f"{at}: {a} is not {b}")
+    else:
+        require(a == b, f"{at}: {a!r} is not {b!r}")
+
+
+UI_THEME = """[gd_resource type="Theme" format=3]
+
+[sub_resource type="StyleBoxFlat" id="button"]
+content_margin_left = 30.0
+bg_color = Color(0, 0, 1, 1)
+
+[resource]
+Big/base_type = &"Label"
+Big/font_sizes/font_size = 48
+Button/styles/normal = SubResource("button")
+Label/colors/font_color = Color(1, 0, 0, 1)
+"""
+UI_SCENE = """[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/wechat_lite/lite_safe_area.gd" id="safe"]
+[ext_resource type="PackedScene" path="res://scenes/popup.tscn" id="popup"]
+
+[sub_resource type="LabelSettings" id="settings"]
+line_spacing = 2.0
+paragraph_spacing = 4.0
+font_size = 30
+font_color = Color(0, 1, 0, 1)
+outline_size = 6
+outline_color = Color(0, 0, 0, 0.5)
+
+[sub_resource type="StyleBoxFlat" id="frame"]
+draw_center = false
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+
+[sub_resource type="StyleBoxEmpty" id="empty"]
+
+[sub_resource type="Theme" id="own"]
+Button/colors/font_color = Color(1, 1, 0, 1)
+
+[node name="Main" type="Node3D"]
+
+[node name="Cam" type="Camera3D" parent="."]
+
+[node name="Top" type="CanvasLayer" parent="."]
+layer = 5
+
+[node name="Cover" type="ColorRect" parent="Top"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 1
+color = Color(0, 0, 0, 0.5)
+
+[node name="Hud" type="CanvasLayer" parent="."]
+
+[node name="Safe" type="Control" parent="Hud"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+script = ExtResource("safe")
+
+[node name="Score" type="Label" parent="Hud/Safe"]
+offset_right = 100.0
+offset_bottom = 100.0
+mouse_filter = 0
+text = "1\n2"
+label_settings = SubResource("settings")
+
+[node name="Above" type="CanvasLayer" parent="Hud/Safe"]
+layer = 9
+
+[node name="Name" type="Label" parent="Hud/Safe/Above"]
+theme_type_variation = &"Big"
+text = "x"
+
+[node name="Wide" type="Label" parent="Hud"]
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -5.0
+offset_right = 5.0
+grow_horizontal = 2
+text = "wider than ten"
+
+[node name="Hidden" type="Panel" parent="Hud"]
+visible = false
+offset_right = 50.0
+offset_bottom = 50.0
+theme_override_styles/panel = SubResource("frame")
+
+[node name="Themed" type="Button" parent="Hud"]
+offset_right = 200.0
+offset_bottom = 80.0
+theme = SubResource("own")
+text = "Go"
+
+[node name="Bare" type="Button" parent="Hud"]
+offset_right = 200.0
+offset_bottom = 80.0
+mouse_filter = 2
+theme_override_styles/normal = SubResource("empty")
+theme_override_styles/pressed = SubResource("empty")
+theme_override_styles/disabled = SubResource("empty")
+flat = true
+
+[node name="Loose" type="Label" parent="."]
+offset_right = 40.0
+text = "3"
+
+[node name="Popup" parent="." instance=ExtResource("popup")]
+"""
+UI_POPUP = """[gd_scene format=3]
+
+[node name="Popup" type="CanvasLayer"]
+
+[node name="Ok" type="Button" parent="."]
+offset_right = 90.0
+offset_bottom = 40.0
+text = "OK"
+"""
+
+
+def test_ui(editor, demo, tmp, artifact=None):
+    """Controls: the same as Godot shows, with themes and layers, and a reason for everything that cannot be shown."""
+    project, env = make_project(demo, tmp)
+    settings, presets = project / "project.godot", project / "export_presets.cfg"
+    entry = project / "scenes/ui.tscn"
+    shutil.copy(project / "tests/fixtures/ui.tscn", entry)
+    presets.write_text(presets.read_text().replace("robot.tscn", "ui.tscn"))
+    plain = settings.read_text().replace("viewport_width=720", "viewport_width=540")
+    stretch = plain.replace("viewport_height=960", 'viewport_height=960\nwindow/stretch/mode="canvas_items"\nwindow/stretch/aspect="expand"')
+
+    def export(label, name):
+        out = tmp / name
+        out.mkdir()
+        log = run(editor, project, env, "ui: " + label, ["--export-release", "WeChat Lite M0", str(out / "x.json")], True)
+        scene = json.loads((out / "scene.json").read_text())
+        require([n["path"] for n in scene["nodes"]] == [".", "Cam"], f"the UI is among the 3D nodes: {scene['nodes']}")
+        doc = parse_glb((out / "assets/main.glb").read_bytes())
+        require(len(doc["nodes"]) == 2, f"the UI is in the model: {doc['nodes']}")
+        return log, scene["ui"], out
+
+    settings.write_text(stretch)
+    log, ui, out = export("same as Godot", "reference")
+    require("WeChat Lite warning" not in log, f"unexpected warnings:\n{log}")
+    close(ui, json.loads((demo.parents[0] / "ui-godot.json").read_text())["ui"])
+    if artifact:
+        shutil.copytree(out, artifact)
+
+    write(project, {"theme.tres": UI_THEME, "scenes/popup.tscn": UI_POPUP, "scenes/ui.tscn": UI_SCENE})
+    settings.write_text(plain + '\n[gui]\ntheme/custom="res://theme.tres"\n')
+    presets.write_text(presets.read_text() + "project/orientation=1\n")
+    log, ui, _ = export("themes and layers", "rich")
+    for text in ["set Display > Window > Stretch to Mode canvas_items", "The UI is made for a portrait window of 540 x 960, but Project > Orientation is landscape",
+                 "Hud/Hidden: hidden. It is exported", "Hud/Themed: its styles have different content margins"]:
+        require(text in log, f"missing warning \"{text}\" in:\n{log}")
+    nodes = {n["path"]: n for n in ui["nodes"]}
+    order = ["Loose", "Hud", "Hud/Safe", "Hud/Safe/Score", "Hud/Wide", "Hud/Hidden", "Hud/Themed", "Hud/Bare", "Popup", "Popup/Ok", "Top", "Top/Cover", "Hud/Safe/Above", "Hud/Safe/Above/Name"]
+    require(list(nodes) == order, f"drawing order differs: {list(nodes)}")
+    require([order[n["parent"]] if n["parent"] >= 0 else "" for n in ui["nodes"]] == ["", "", "Hud", "Hud/Safe", "Hud", "Hud", "Hud", "Hud", "", "Popup", "", "Top", "", "Hud/Safe/Above"], "parents differ")
+    require([p for p in nodes if nodes[p]["blocksTouch"]] == ["Hud/Safe/Score", "Hud/Hidden", "Hud/Themed", "Popup/Ok"], "wrong controls take touches")
+    require([p for p in nodes if nodes[p]["safeArea"]] == ["Hud/Safe"] and [p for p in nodes if not nodes[p]["visible"]] == ["Hud/Hidden"], "safe area or visibility differs")
+    color = lambda path, state="normal": nodes[path]["looks"][state]["textColor"]
+    require(color("Loose") == color("Hud/Safe/Above/Name") == [1, 0, 0, 1] and nodes["Hud/Safe/Above/Name"]["text"]["size"] == 48, "the project's theme is not used")
+    themed = nodes["Hud/Themed"]
+    require(color("Hud/Themed") == [1, 1, 0, 1] and themed["looks"]["normal"]["box"]["color"] == [0, 0, 1, 1] and themed["text"]["padding"][0] == 30, f"a control's own theme differs: {themed}")
+    close(themed["looks"]["pressed"], nodes["Popup/Ok"]["looks"]["pressed"], "default style")
+    text = nodes["Hud/Safe/Score"]["text"]
+    require((text["value"], text["size"], text["lineSpacing"], text["outline"]) == ("1\n2", 30, 6, 6) and text["outlineColor"][3] == 0.5 and color("Hud/Safe/Score") == [0, 1, 0, 1], f"Label Settings differ: {text}")
+    left, _, right, _ = nodes["Hud/Wide"]["offsets"]
+    require(abs(left + right) < 1.1 and right > 30, f"a label that grows differs: {left}, {right}")
+    require(nodes["Hud/Hidden"]["looks"]["normal"]["box"]["color"][3] == 0 and nodes["Hud/Hidden"]["looks"]["normal"]["box"]["border"] == 2, "a frame without a center differs")
+    require(all(look["box"] is None for look in nodes["Hud/Bare"]["looks"].values()), "a flat button has a box")
+
+    # One control for every kind of refusal.
+    flat = '[sub_resource type="StyleBoxFlat" id="%s"]\n%s\n'
+    cases = [
+        ("Box", "VBoxContainer", "", "node type VBoxContainer is not supported. Containers cannot arrange their children yet"),
+        ("Image", "TextureRect", "", "node type TextureRect is not supported. Images are not supported yet"),
+        ("Rich", "RichTextLabel", "", "node type RichTextLabel is not supported"),
+        ("Check", "CheckBox", "", "node type CheckBox is not supported"),
+        ("Turned", "Control", "rotation = 1.0\nscale = Vector2(2, 2)\nmodulate = Color(1, 1, 1, 0.5)\nz_index = 3", "unsupported settings: modulate, z_index, rotation, scale"),
+        ("Clip", "Panel", "clip_contents = true", "unsupported settings: clip_contents"),
+        ("Wrap", "Label", "autowrap_mode = 3\nuppercase = true", ["automatic line wrapping is not supported yet", "unsupported settings: uppercase"]),
+        ("Fill", "Label", "horizontal_alignment = 3", "the alignment Fill is not supported"),
+        ("Shadow", "Label", "theme_override_colors/font_shadow_color = Color(0, 0, 0, 1)", "text shadows are not supported"),
+        ("Font", "Label", 'theme_override_fonts/font = SubResource("font")', "fonts are not supported"),
+        ("Settings", "Label", 'label_settings = SubResource("settings")', ["text shadows are not supported", "fonts are not supported"]),
+        ("Outlines", "Label", 'label_settings = SubResource("outlines")', "its Label Settings use unsupported settings: stacked_outline_count"),
+        ("Long", "Label", 'text = "%s"' % ("字" * 4097), "the text is longer than 4096 characters"),
+        ("Huge", "Label", "theme_override_font_sizes/font_size = 1001", "font size, outline and line spacing must be at most 1000"),
+        ("Far", "Panel", "offset_left = 200000.0\noffset_right = 200010.0", "it is too large or too far away"),
+        ("Toggle", "Button", 'toggle_mode = true\nicon = SubResource("icon")', "unsupported settings: toggle_mode, icon"),
+        ("Soft", "Panel", 'theme_override_styles/panel = SubResource("soft")', 'the style "panel" uses unsupported settings: skew, expand_margin_left, shadow_size'),
+        ("Uneven", "Panel", 'theme_override_styles/panel = SubResource("uneven")', 'the style "panel" must have the same border width on all sides'),
+        ("Corner", "Button", 'theme_override_styles/disabled = SubResource("corner")', 'the style "disabled" must have the same border width on all sides and the same radius'),
+        ("Skin", "Button", 'theme_override_styles/pressed = SubResource("skin")', 'the style "pressed" is a StyleBoxTexture'),
+        ("Layer", "CanvasLayer", "offset = Vector2(5, 0)\nfollow_viewport_enabled = true", "unsupported settings: offset, follow_viewport_enabled"),
+        ("Safe", "Label", 'script = ExtResource("safe")', "LiteSafeArea only works on a plain Control, not on a Label"),
+        ("Script", "Button", 'script = ExtResource("own")', 'script own.gd is not supported. Use game.ui("Script") in the game code'),
+    ]
+    refused = '[gd_scene format=3]\n\n[ext_resource type="Script" path="res://addons/wechat_lite/lite_safe_area.gd" id="safe"]\n[ext_resource type="Script" path="res://addons/wechat_lite/lite_interaction.gd" id="tap"]\n'
+    refused += '[ext_resource type="Script" path="res://own.gd" id="own"]\n\n[sub_resource type="GradientTexture2D" id="icon"]\n[sub_resource type="SystemFont" id="font"]\n'
+    refused += '[sub_resource type="LabelSettings" id="settings"]\nfont = SubResource("font")\nshadow_color = Color(0, 0, 0, 1)\n[sub_resource type="LabelSettings" id="outlines"]\nstacked_outline_count = 1\n'
+    refused += flat % ("soft", "skew = Vector2(0.1, 0)\nexpand_margin_left = 4.0\nshadow_size = 4") + flat % ("uneven", "border_width_left = 3") + flat % ("corner", "corner_radius_top_left = 3")
+    refused += '[sub_resource type="StyleBoxTexture" id="skin"]\n\n[node name="Main" type="Node3D"]\n\n[node name="Cam" type="Camera3D" parent="."]\n'
+    refused += "".join(f'\n[node name="{name}" type="{kind}" parent="."]\n{lines}\n' for name, kind, lines, _ in cases)
+    refused += '\n[node name="Mesh" type="MeshInstance3D" parent="Turned"]\n\n[node name="Tap" type="Node" parent="Toggle"]\nscript = ExtResource("tap")\n\n[connection signal="pressed" from="Toggle" to="." method="hide"]\n'
+    write(project, {"own.gd": "extends Button\n", "scenes/ui.tscn": refused})
+    settings.write_text(stretch)
+    expected = [f"- {name}: {reason}" for name, _, _, reasons in cases for reason in ([reasons] if isinstance(reasons, str) else reasons)]
+    expected += ["Turned/Mesh: a MeshInstance3D cannot be inside the UI", 'Toggle/Tap: LiteInteraction does not work in the UI. Use game.ui("Toggle").onTap()', 'Toggle: signal connection "pressed" is not supported. Use game.ui("Toggle").onTap()']
+    log = run(editor, project, env, "ui: every refusal", ["--export-release", "WeChat Lite M0", str(tmp / "x.zip")], False, expected)
+    require(not (tmp / "x.zip").exists() and "SCRIPT ERROR" not in log and "Script: a LiteSafeArea" not in log, f"refusals:\n{log}")
+    write(project, {"scenes/ui.tscn": '[gd_scene format=3]\n\n[node name="Main" type="Node3D"]\n\n[node name="Cam" type="Camera3D" parent="."]\n' + "".join(f'\n[node name="C{i}" type="Control" parent="."]\n' for i in range(513))})
+    settings.write_text(plain + '\n[gui]\ntheme/custom_font="res://font.tres"\n')
+    write(project, {"font.tres": '[gd_resource type="FontFile" format=3]\n\n[resource]\n'})
+    run(editor, project, env, "ui: limits of the project", ["--export-release", "WeChat Lite M0", str(tmp / "x.zip")], False, ["The scene has 513 UI nodes; the limit is 512", "GUI > Theme > Custom Font is not supported"])
+
+
 def write(root, files):
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
@@ -721,10 +956,10 @@ def test_code_checks(editor, demo, tmp, artifact=None):
     (game / "folder").symlink_to(project / "scenes")
     robot = project / "scenes/robot.tscn"
     scene = robot.read_text()
-    robot.write_text(scene + '\n[node name="Panel" type="Control" parent="."]\n')
+    robot.write_text(scene + '\n[node name="Panel" type="Sprite2D" parent="."]\n')
     empty = tmp / "empty"
     empty.mkdir()
-    refused("every problem at once", empty, ["Panel: node type Control", "game: there is code, but no main.ts or main.js", "game/score.ts: there is also a score.js",
+    refused("every problem at once", empty, ["Panel: node type Sprite2D", "game: there is code, but no main.ts or main.js", "game/score.ts: there is also a score.js",
             "game/分数.ts: use only letters", "game/my file.js: use only letters", "game/linked.ts: symbolic links", "game/folder: symbolic links"])
     robot.write_text(scene)
     shutil.rmtree(game)
@@ -831,6 +1066,7 @@ def main():
     parser.add_argument("--showcase-artifact", type=Path, help="Optional copy of the showcase project, for runtime/scripts/test-real.mjs")
     parser.add_argument("--code-artifact", type=Path, help="Optional copy of the project of a new Three.js project, with its game code")
     parser.add_argument("--example-artifact", type=Path, help="Optional copy of the exported example, for the smoke check with --game test/example-check")
+    parser.add_argument("--ui-artifact", type=Path, help="Optional copy of the exported UI scene, for the smoke check with --game test/ui-check")
     parser.add_argument("--only", help="Run only the group with this name, e.g. editor")
     args = parser.parse_args()
     editor = args.godot.resolve()
@@ -843,6 +1079,7 @@ def main():
         shutil.copytree(demo, clean, ignore=shutil.ignore_patterns(".godot"))
         base, env = make_project(clean, tmp / "base")
         shutil.copy(demo.parent / "project_template/game/main.ts", tmp / "base/new_main.ts")
+        shutil.copy(demo.parent / "runtime/test/ui-godot.json", tmp / "base/ui-godot.json")
         run(editor, base, env, "fresh import / plugin", ["--editor", "--import"], True)
         # Each group edits its own copy of the imported project, so they can run side by side.
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -855,6 +1092,7 @@ def main():
                 "settings": (test_settings,),
                 "editor": (test_editor,),
                 "hidden": (test_hidden,),
+                "ui": (test_ui, args.ui_artifact and args.ui_artifact.expanduser()),
                 "code": (test_code,),
                 "code_checks": (test_code_checks, args.code_artifact and args.code_artifact.expanduser()),
                 "example": (test_example, args.example_artifact and args.example_artifact.expanduser()),

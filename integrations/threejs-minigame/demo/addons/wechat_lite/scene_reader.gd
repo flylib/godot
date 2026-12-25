@@ -4,6 +4,7 @@ extends RefCounted
 ## Everything glTF or the runtime would silently drop or change is either corrected on the copy or reported.
 ## This is a compatibility check, not a sandbox: only export projects you trust.
 
+const UiReader = preload("res://addons/wechat_lite/ui_reader.gd")
 const INTERACTION_SCRIPT := "res://addons/wechat_lite/lite_interaction.gd"
 const NODE_TYPES := ["Node3D", "MeshInstance3D", "Skeleton3D", "BoneAttachment3D", "Camera3D", "DirectionalLight3D", "OmniLight3D", "SpotLight3D", "AnimationPlayer", "WorldEnvironment"]
 const MESH_TYPES := ["ArrayMesh", "BoxMesh", "SphereMesh", "CapsuleMesh", "CylinderMesh", "PlaneMesh", "QuadMesh", "PrismMesh", "TorusMesh"]
@@ -30,9 +31,12 @@ var background := Color.BLACK
 var ambient := {"color": Color.BLACK, "energy": 0.0}
 var clips: Array[Dictionary] = []
 var interactions: Array[Dictionary] = []
+var ui_size := Vector2.ZERO
+var ui_nodes: Array[Dictionary] = []
 var expected := {"meshes": 0, "skinned": 0, "cameras": 0, "lights": 0}
 
 var _hidden: Array[Node] = []
+var _ui: Array[Node] = [] ## Canvas layers and controls, without those inside others.
 var _cameras: Array[Camera3D] = []
 var _environments: Array[WorldEnvironment] = []
 var _players: Array[AnimationPlayer] = []
@@ -68,10 +72,11 @@ func read(path: String) -> void:
 		_read_interaction(node)
 	_list_nodes()
 	_check_manual_ids()
+	_read_ui()
 	if not issues.is_empty():
 		return
 	# Only the exported copy loses these; the user's scene is untouched.
-	for node: Node in _interaction_nodes + _environments:
+	for node: Node in _interaction_nodes + _environments + _ui:
 		if is_instance_valid(node):
 			node.get_parent().remove_child(node)
 			node.free()
@@ -111,7 +116,9 @@ func _check_state(state: SceneState, prefix: String) -> bool:
 	if base != null:
 		safe = _check_state(base, prefix)
 	for i in state.get_connection_count():
-		issues.append("%s: signal connection \"%s\" is not supported." % [_join(prefix, state.get_connection_source(i)), state.get_connection_signal(i)])
+		var source := _join(prefix, state.get_connection_source(i))
+		var hint := " Use game.ui(\"%s\").onTap() in the game code." % source if state.get_connection_signal(i) in [&"pressed", &"button_down", &"button_up"] else ""
+		issues.append("%s: signal connection \"%s\" is not supported.%s" % [source, state.get_connection_signal(i), hint])
 	for i in state.get_node_count():
 		var path := _join(prefix, state.get_node_path(i))
 		var instance := state.get_node_instance(i)
@@ -119,9 +126,10 @@ func _check_state(state: SceneState, prefix: String) -> bool:
 			safe = _check_state(instance.get_state(), path) and safe
 		for k in state.get_node_property_count(i):
 			var script: Variant = state.get_node_property_value(i, k)
-			if state.get_node_property_name(i, k) != &"script" or not script is Script or script.resource_path == INTERACTION_SCRIPT:
+			if state.get_node_property_name(i, k) != &"script" or not script is Script or script.resource_path in [INTERACTION_SCRIPT, UiReader.SAFE_AREA_SCRIPT]:
 				continue
-			issues.append("%s: script %s is not supported. Use a LiteInteraction child node for tap actions." % [path, script.resource_path.get_file()])
+			var is_ui := ClassDB.is_parent_class(state.get_node_type(i), &"Control") or ClassDB.is_parent_class(state.get_node_type(i), &"CanvasLayer")
+			issues.append("%s: script %s is not supported. %s" % [path, script.resource_path.get_file(), "Use game.ui(\"%s\") in the game code." % path if is_ui else "Use a LiteInteraction child node for tap actions."])
 			safe = safe and script is GDScript and not script.is_tool()
 	return safe
 
@@ -135,6 +143,9 @@ func _check_node(node: Node, hidden := false) -> void:
 		_interaction_nodes.append(node)
 		if node.get_child_count() > 0:
 			_issue(node, "a LiteInteraction cannot have children.")
+		return
+	if node is Control or node is CanvasLayer:
+		_ui.append(node)
 		return
 	var kind := node.get_class()
 	if kind not in NODE_TYPES:
@@ -468,6 +479,16 @@ func _read_interaction(node: Node) -> void:
 		_issue(node, "\"%s\" already has a tap interaction." % target.name)
 		return
 	interactions.append({"event": "tap", "target": id, "clip": matches[0]["id"]})
+
+func _read_ui() -> void:
+	var ui := UiReader.new()
+	ui.read(root, _ui)
+	issues.append_array(ui.issues)
+	warnings.append_array(ui.warnings)
+	hidden_warnings.append_array(ui.hidden_warnings)
+	ui_size = ui.size
+	ui_nodes = ui.nodes
+	_ui = _ui.filter(func(node: Variant) -> bool: return is_instance_valid(node)) # The controls are gone, canvas layers are not.
 
 func _is_hidden(node: Node) -> bool:
 	return _hidden.any(func(h: Node) -> bool: return h == node or h.is_ancestor_of(node))

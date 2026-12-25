@@ -267,7 +267,8 @@ export function inspectGLB(buffer: ArrayBuffer): any {
     offset += n;
   }
   need(json?.asset?.version === "2.0", "not glTF 2.0");
-  need(Array.isArray(json.buffers) && json.buffers.length === 1 && !("uri" in json.buffers[0]) &&
+  // A scene with nothing but a UI has no geometry.
+  need((json.buffers === undefined && binBytes === undefined) || Array.isArray(json.buffers) && json.buffers.length === 1 && !("uri" in json.buffers[0]) &&
     Number.isInteger(json.buffers[0].byteLength) && json.buffers[0].byteLength > 0 &&
     binBytes !== undefined && binBytes >= json.buffers[0].byteLength && binBytes - json.buffers[0].byteLength < 4,
     "GLB requires one embedded geometry buffer");

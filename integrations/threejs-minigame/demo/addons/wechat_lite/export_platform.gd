@@ -182,6 +182,8 @@ func _export_project(preset: EditorExportPreset, _debug: bool, path: String, _fl
 	for bytes: PackedByteArray in files.values():
 		total_bytes += bytes.size()
 	var warnings := reader.warnings + model.warnings + code.warnings
+	if not reader.ui_nodes.is_empty() and reader.ui_size.x != reader.ui_size.y and (reader.ui_size.x > reader.ui_size.y) != (orientation == 1):
+		warnings.append("The UI is made for a %s window of %d x %d, but Project > Orientation is %s." % [ORIENTATIONS[int(reader.ui_size.x > reader.ui_size.y)], reader.ui_size.x, reader.ui_size.y, ORIENTATIONS[int(orientation == 1)]])
 	if code.files.is_empty():
 		warnings.append_array(reader.hidden_warnings)
 	var max_size: Variant = preset.get(MAX_SIZE_OPTION)

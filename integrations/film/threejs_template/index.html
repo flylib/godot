@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>程序电影</title>
+<style>
+  body { margin: 0; height: 100vh; display: grid; grid-template-rows: 1fr auto; background: #17131a; color: #eee; font: 15px/1.5 system-ui, sans-serif; }
+  canvas { max-width: 100%; max-height: 100%; min-height: 0; margin: auto; display: block; background: #000; }
+  main { min-height: 0; display: flex; padding: 16px 16px 0; }
+  footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 16px; }
+  #frame { flex: 1; min-width: 200px; accent-color: #f28fb0; }
+  #number { min-width: 10em; font-variant-numeric: tabular-nums; }
+  #message { flex-basis: 100%; min-height: 1.5em; color: #cbbfd0; overflow-wrap: anywhere; }
+  button { font: inherit; padding: 6px 18px; border: 0; border-radius: 6px; background: #f28fb0; color: #2a1520; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+</style>
+<main><canvas id="film"></canvas></main>
+<footer>
+  <button id="play" disabled>播放</button>
+  <input id="frame" type="range" min="0" value="0" aria-label="帧" disabled>
+  <span id="number"></span>
+  <button id="make" disabled>出片</button>
+  <div id="message" role="status"></div>
+</footer>
+<script type="importmap">{ "imports": { "three": "/vendor/three.js" } }</script>
+<script type="module" src="/src/player.ts"></script>
+</html>

@@ -382,6 +382,22 @@ void ProjectDialog::_renderer_selected() {
 				String::utf8("\n•  ") + TTR("No textures, shadows, 2D, UI or sound yet.") +
 				String::utf8("\n•  ") + TTR("Previewed with the Compatibility renderer.") +
 				String::utf8("\n•  ") + TTR("Experimental, not yet tested on real devices."));
+	} else if (renderer_type == "film_godot") {
+		renderer_info->set_text(
+				String::utf8("•  ") + TTR("For making 2D and 3D animated films with code.") +
+				String::utf8("\n•  ") + TTR("Starts with a 16-second sample film with sound and subtitles.") +
+				String::utf8("\n•  ") + TTR("The film is written in GDScript.") +
+				String::utf8("\n•  ") + TTR("Any frame can be previewed in the editor.") +
+				String::utf8("\n•  ") + TTR("Records with Movie Maker mode, Blender makes the MP4.") +
+				String::utf8("\n•  ") + TTR("Uses the Forward+ renderer."));
+		rd_error = !rendering_device_supported;
+	} else if (renderer_type == "film_threejs") {
+		renderer_info->set_text(
+				String::utf8("•  ") + TTR("For films that also play on web pages.") +
+				String::utf8("\n•  ") + TTR("Starts with a 16-second sample film with sound and subtitles.") +
+				String::utf8("\n•  ") + TTR("The film is written in TypeScript.") +
+				String::utf8("\n•  ") + TTR("Previewed in the browser, not in the editor.") +
+				String::utf8("\n•  ") + TTR("Needs Node.js 22.13 or later. Blender makes the MP4."));
 	} else {
 		WARN_PRINT(vformat("Unknown renderer type: %s. Please report this as a bug on GitHub.", renderer_type));
 	}
@@ -444,10 +460,11 @@ void ProjectDialog::ok_pressed() {
 		HashMap<String, Variant> chosen_settings;
 
 		String renderer_type = renderer_button_group->get_pressed_button()->get_meta(SNAME("rendering_method"));
-		const bool is_threejs = renderer_type == "threejs";
-		if (is_threejs) {
-			// Other editors share this setting and only know the real renderers.
-			renderer_type = "gl_compatibility";
+		String project_template;
+		if (renderer_type == "threejs" || renderer_type == "film_godot" || renderer_type == "film_threejs") {
+			// Other editors share the default renderer setting and only know the real renderers.
+			project_template = renderer_type;
+			renderer_type = project_template == "film_godot" ? "forward_plus" : "gl_compatibility";
 		}
 		chosen_settings["rendering/renderer/rendering_method"] = renderer_type;
 
@@ -457,9 +474,9 @@ void ProjectDialog::ok_pressed() {
 		chosen_settings["application/config/name"] = project_name->get_text().strip_edges();
 
 		const EditorVCSInterface::VCSMetadata vcs_metadata = (EditorVCSInterface::VCSMetadata)vcs_metadata_selection->get_selected();
-		if (is_threejs) {
+		if (!project_template.is_empty()) {
 			String err_msg;
-			err = ProjectOperations::create_threejs_project(project_destination_path, chosen_settings, vcs_metadata, err_msg);
+			err = ProjectOperations::create_project_from_template(project_template, project_destination_path, chosen_settings, vcs_metadata, err_msg);
 			if (err != OK) {
 				dialog_error->set_text(err_msg);
 				dialog_error->popup_centered();
@@ -913,6 +930,27 @@ ProjectDialog::ProjectDialog() {
 	rs_button->set_disabled(true);
 #endif
 	rs_button->set_meta(SNAME("rendering_method"), "threejs");
+	rs_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectDialog::_renderer_selected));
+	rvb->add_child(rs_button);
+	rs_button = memnew(CheckBox);
+	rs_button->set_button_group(renderer_button_group);
+	rs_button->set_text(TTRC("Godot Film"));
+	rs_button->set_accessibility_name(TTRC("Renderer:"));
+#if !defined(RD_ENABLED) || !defined(FORWARD_RD_ENABLED)
+	rs_button->set_disabled(true);
+	rs_button->set_tooltip_text(TTRC("Either RenderingDevice or the Forward+ rendering method was disabled at compile time."));
+#endif
+	rs_button->set_meta(SNAME("rendering_method"), "film_godot");
+	rs_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectDialog::_renderer_selected));
+	rvb->add_child(rs_button);
+	rs_button = memnew(CheckBox);
+	rs_button->set_button_group(renderer_button_group);
+	rs_button->set_text(TTRC("Three.js Film"));
+	rs_button->set_accessibility_name(TTRC("Renderer:"));
+#if !defined(GLES3_ENABLED)
+	rs_button->set_disabled(true);
+#endif
+	rs_button->set_meta(SNAME("rendering_method"), "film_threejs");
 	rs_button->connect(SceneStringName(pressed), callable_mp(this, &ProjectDialog::_renderer_selected));
 	rvb->add_child(rs_button);
 	LinkButton *ri_link = memnew(LinkButton);

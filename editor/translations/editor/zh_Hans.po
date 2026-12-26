@@ -8769,8 +8769,44 @@ msgstr "编辑器中使用兼容渲染器预览。"
 msgid "Experimental, not yet tested on real devices."
 msgstr "实验性功能，尚未在真机上验证。"
 
-msgid "Couldn't create a Three.js project because this file already exists: %s"
-msgstr "无法创建 Three.js 项目，因为此文件已存在：%s"
+msgid "Godot Film"
+msgstr "Godot 电影"
+
+msgid "Three.js Film"
+msgstr "Three.js 电影"
+
+msgid "For making 2D and 3D animated films with code."
+msgstr "用代码制作 2D 和 3D 动画片。"
+
+msgid "Starts with a 16-second sample film with sound and subtitles."
+msgstr "自带一部 16 秒的样片，有声音和字幕。"
+
+msgid "The film is written in GDScript."
+msgstr "影片用 GDScript 编写。"
+
+msgid "Any frame can be previewed in the editor."
+msgstr "可以在编辑器里预览任意一帧。"
+
+msgid "Records with Movie Maker mode, Blender makes the MP4."
+msgstr "用 Movie Maker 模式录制，再由 Blender 转成 MP4。"
+
+msgid "Uses the Forward+ renderer."
+msgstr "使用 Forward+ 渲染器。"
+
+msgid "For films that also play on web pages."
+msgstr "适合还要在网页里播放的影片。"
+
+msgid "The film is written in TypeScript."
+msgstr "影片用 TypeScript 编写。"
+
+msgid "Previewed in the browser, not in the editor."
+msgstr "在浏览器里预览，不能在编辑器里预览。"
+
+msgid "Needs Node.js 22.13 or later. Blender makes the MP4."
+msgstr "需要 Node.js 22.13 或更新的版本，由 Blender 转成 MP4。"
+
+msgid "Couldn't create the project because this file already exists: %s"
+msgstr "无法创建项目，因为此文件已存在：%s"
 
 msgid "Couldn't create project (error %d)."
 msgstr "无法创建项目（错误 %d）。"

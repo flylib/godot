@@ -1,0 +1,19 @@
+import * as T from "three"; import { OutlineEffect } from "three/examples/jsm/effects/OutlineEffect.js"; import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
+import { build,FPS,FRAMES,CUES } from "./film"; declare const VOICE:number[],MODE:any;
+const post=(p:string,b:any)=>fetch(p,{method:"POST",body:b});
+(async()=>{try{
+ const f=build(VOICE),[W,H]=MODE.size, r=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true}); r.setSize(W,H,false); r.shadowMap.enabled=true; r.shadowMap.type=T.PCFSoftShadowMap;
+ const fx=new OutlineEffect(r,{defaultThickness:.0022,defaultColor:[.2,.12,.16]}); const gl=r.getContext(), info=gl.getExtension("WEBGL_debug_renderer_info"); const log:any={gpu:info&&gl.getParameter(info.UNMASKED_RENDERER_WEBGL)};
+ if(MODE.check){ // Any order of frames gives the same film; planted feet stay where they are.
+  const state=(n:number)=>{f.at(n);const a:number[]=[];f.scene.traverse(o=>a.push(...o.matrixWorld.elements));return JSON.stringify(a);}; const seq=[...Array(FRAMES).keys()].map(state); const order=[...Array(FRAMES).keys()].map(i=>(i*97+13)%FRAMES); log.sameInAnyOrder=order.every(n=>state(n)===seq[n]);
+  let objects=0,tris=0; f.scene.traverse((o:any)=>{if(o.isMesh){objects++;tris+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;}}); log.objects=objects; log.triangles=Math.round(tris);
+  const foot=(f.girl as any).limbs; let slide=0; let prev:any; for(let n=0;n<CUES.arrive*FPS-8;n++){f.at(n);const c=["footL","footR"].map(k=>foot[k].getWorldPosition(new T.Vector3())); if(prev)slide=Math.max(slide,Math.min(...c.map((p,i)=>p.distanceTo(prev[i])))); prev=c;} log.footSlideMm=+(slide*1000).toFixed(2); CUES.wave[0]+=.5; const ch=seq.map((s,n)=>state(n)===s?-1:n).filter(n=>n>=0); CUES.wave[0]-=.5; log.waveLater={first:ch[0],last:ch.at(-1),changed:ch.length};
+ }
+ const t=performance.now(); for(const n of MODE.frames){const c=f.at(n); fx.render(f.scene,c); const b:Blob=await new Promise(k=>r.domElement.toBlob(x=>k(x!),"image/png")); await post("/frame/"+String(n).padStart(4,"0"),b);} log.msPerFrame=Math.round((performance.now()-t)/MODE.frames.length);
+ if(MODE.bake){ const objs:T.Object3D[]=[]; f.scene.traverse(o=>objs.push(o)); objs.forEach((o,i)=>o.name=o.name||"n"+i); const rec=objs.map(()=>({p:[] as number[],q:[] as number[],s:[] as number[]})),times=[...Array(FRAMES).keys()].map(n=>n/FPS);
+  for(let n=0;n<FRAMES;n++){f.at(n);objs.forEach((o,i)=>{rec[i].p.push(...o.position.toArray());rec[i].q.push(...o.quaternion.toArray() as number[]);rec[i].s.push(...o.scale.toArray());});}
+  const moves=(a:number[],k:number)=>a.some((x,i)=>i>=k&&Math.abs(x-a[i%k])>1e-6),tr:T.KeyframeTrack[]=[]; objs.forEach((o,i)=>{if(o===f.scene||(o as any).isLight)return; const x=rec[i]; if(moves(x.p,3))tr.push(new T.VectorKeyframeTrack(o.name+".position",times,x.p)); if(moves(x.q,4))tr.push(new T.QuaternionKeyframeTrack(o.name+".quaternion",times,x.q)); if(moves(x.s,3))tr.push(new T.VectorKeyframeTrack(o.name+".scale",times,x.s));});
+  f.at(0); f.scene.traverse((o:any)=>{if(o.isMesh){const m=o.material;o.material=new T.MeshStandardMaterial({color:m.color,roughness:.75});}}); for(const l of f.scene.children.filter((o:any)=>o.isLight))f.scene.remove(l);
+  const clip=new T.AnimationClip("film",-1,tr); const glb=await new GLTFExporter().parseAsync(f.scene,{binary:true,animations:[clip],onlyVisible:false}) as ArrayBuffer; log.tracks=tr.length; log.glbMB=+(glb.byteLength/1e6).toFixed(1); await post("/file/film.glb",glb);
+  const h:any={}; for(const n of [40,100,140,200]){const c=f.at(n); const q=f.girl.head.getWorldPosition(new T.Vector3()).project(c); h[n]=[(q.x+1)/2*W,(1-q.y)/2*H];} log.head=h; }
+ await post("/done",JSON.stringify(log)); }catch(e:any){await post("/done",JSON.stringify({error:String(e?.stack??e)}));} })();

@@ -1,0 +1,15 @@
+; The settings of a new Three.js project that differ from the defaults.
+; The New Project dialog adds them to the project.godot it writes.
+
+config_version=5
+
+[application]
+run/main_scene="res://main.tscn"
+
+[display]
+window/size/viewport_width=540
+window/size/viewport_height=960
+window/handheld/orientation=1
+
+[editor_plugins]
+enabled=PackedStringArray("res://addons/wechat_lite/plugin.cfg")

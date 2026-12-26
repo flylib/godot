@@ -39,10 +39,9 @@
 #include "core/os/os.h"
 #include "core/string/ustring.h"
 #include "editor/editor_node.h"
-#include "editor/project_manager/threejs_template.gen.h"
+#include "editor/project_manager/project_templates.gen.h"
 #include "editor/settings/editor_settings.h"
 #include "editor/themes/editor_icons.h"
-#include "servers/display/display_server_enums.h"
 
 static bool is_zip_file(const Ref<DirAccess> &p_d, const String &p_path) {
 	return p_path.has_extension("zip") && p_d->file_exists(p_path);
@@ -245,6 +244,8 @@ Error ProjectOperations::create_project(const String &p_path, const HashMap<Stri
 	PackedStringArray project_features = ProjectSettings::get_required_features();
 	ProjectSettings::CustomMap initial_settings;
 
+	// The chosen settings take precedence over the defaults for new projects.
+	merge_project_settings(EditorNode::get_initial_settings(), initial_settings);
 	merge_project_settings(p_settings, initial_settings);
 
 	Variant renderer_type = initial_settings["rendering/renderer/rendering_method"];
@@ -263,9 +264,6 @@ Error ProjectOperations::create_project(const String &p_path, const HashMap<Stri
 	project_features.sort();
 	initial_settings["application/config/features"] = project_features;
 	initial_settings["application/config/icon"] = "res://icon.svg";
-	ProjectSettings::CustomMap extra_settings = EditorNode::get_initial_settings();
-
-	merge_project_settings(extra_settings, initial_settings);
 
 	Error err = ProjectSettings::get_singleton()->save_custom(p_path.path_join("project.godot"), initial_settings, Vector<String>(), false);
 	if (err != OK) {
@@ -298,43 +296,65 @@ Error ProjectOperations::create_project(const String &p_path, const HashMap<Stri
 	return OK;
 }
 
-Error ProjectOperations::create_threejs_project(const String &p_path, const HashMap<String, Variant> &p_settings, EditorVCSInterface::VCSMetadata p_vcs_metadata, String &r_err_str) {
+Error ProjectOperations::create_project_from_template(const String &p_template, const String &p_path, const HashMap<String, Variant> &p_settings, EditorVCSInterface::VCSMetadata p_vcs_metadata, String &r_err_str) {
+	const ProjectTemplate *project_template = nullptr;
+	for (const ProjectTemplate &E : _project_templates) {
+		if (p_template == E.name) {
+			project_template = &E;
+			break;
+		}
+	}
+	ERR_FAIL_NULL_V_MSG(project_template, ERR_DOES_NOT_EXIST, vformat("Unknown project template: %s.", p_template));
+
 	// The folder may contain other files, so never replace any of them.
-	for (const ThreeJSTemplateFile &file : _threejs_template_files) {
-		if (FileAccess::exists(p_path.path_join(file.path))) {
-			r_err_str = vformat(TTR("Couldn't create a Three.js project because this file already exists: %s"), file.path);
+	for (int i = 0; i < project_template->file_count; i++) {
+		const String file_path = project_template->files[i].path;
+		if (FileAccess::exists(p_path.path_join(file_path))) {
+			r_err_str = vformat(TTR("Couldn't create the project because this file already exists: %s"), file_path);
 			return ERR_ALREADY_EXISTS;
 		}
 	}
 
 	Vector<uint8_t> data;
-	data.resize_uninitialized(_threejs_template_uncompressed_size);
-	const int64_t size = Compression::decompress(data.ptrw(), data.size(), _threejs_template_compressed, _threejs_template_compressed_size, Compression::MODE_ZSTD);
-	ERR_FAIL_COND_V_MSG(size != _threejs_template_uncompressed_size, ERR_FILE_CORRUPT, "The built-in Three.js project template is corrupt.");
+	data.resize_uninitialized(project_template->uncompressed_size);
+	const int64_t size = Compression::decompress(data.ptrw(), data.size(), project_template->compressed, project_template->compressed_size, Compression::MODE_ZSTD);
+	ERR_FAIL_COND_V_MSG(size != project_template->uncompressed_size, ERR_FILE_CORRUPT, "The built-in project template is corrupt.");
 
+	HashMap<String, Variant> settings(p_settings);
 	Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
 	const uint8_t *source = data.ptr();
-	for (const ThreeJSTemplateFile &file : _threejs_template_files) {
+	for (int i = 0; i < project_template->file_count; i++) {
+		const ProjectTemplateFile &file = project_template->files[i];
+		const uint8_t *content = source;
+		source += file.size;
+
+		if (String(file.path) == "project.godot") {
+			// Only contains the settings that differ from those of other new projects.
+			Ref<ConfigFile> cfg;
+			cfg.instantiate();
+			const Error err = cfg->parse(String::utf8((const char *)content, file.size));
+			ERR_FAIL_COND_V_MSG(err != OK, err, "The settings of the built-in project template are invalid.");
+			for (const String &section : cfg->get_sections()) {
+				if (section.is_empty()) {
+					continue; // The version of the file format.
+				}
+				for (const String &key : cfg->get_section_keys(section)) {
+					settings[section + "/" + key] = cfg->get_value(section, key);
+				}
+			}
+			continue;
+		}
+
 		const String path = p_path.path_join(file.path);
 		Ref<FileAccess> f;
 		if (da->make_dir_recursive(path.get_base_dir()) == OK) {
 			f = FileAccess::open(path, FileAccess::WRITE);
 		}
-		if (f.is_null() || !f->store_buffer(source, file.size)) {
+		if (f.is_null() || !f->store_buffer(content, file.size)) {
 			r_err_str = vformat(TTR("Couldn't write file: %s"), path);
 			return ERR_FILE_CANT_WRITE;
 		}
-		source += file.size;
 	}
-
-	HashMap<String, Variant> settings(p_settings);
-	// Three.js only runs the exported game. The editor previews it with the most similar renderer.
-	settings["rendering/renderer/rendering_method"] = "gl_compatibility";
-	settings["application/run/main_scene"] = "res://main.tscn";
-	settings["display/window/size/viewport_width"] = 540;
-	settings["display/window/size/viewport_height"] = 960;
-	settings["display/window/handheld/orientation"] = (int)DisplayServerEnums::SCREEN_PORTRAIT;
-	settings["editor_plugins/enabled"] = PackedStringArray({ "res://addons/wechat_lite/plugin.cfg" });
 
 	const Error err = create_project(p_path, settings, p_vcs_metadata);
 	if (err != OK) {
